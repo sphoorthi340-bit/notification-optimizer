@@ -35,24 +35,52 @@ except Exception as e:  # pragma: no cover
         "openenv is required for the web interface. Install dependencies with '\n    uv sync\n'"
     ) from e
 
-try:
-    from ..models import NotificationOptimizerAction, NotificationOptimizerObservation
-    from .notification_optimizer_environment import NotificationOptimizerEnvironment
-except ModuleNotFoundError:
-    from models import NotificationOptimizerAction, NotificationOptimizerObservation
-    from server.notification_optimizer_environment import NotificationOptimizerEnvironment
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from models import NotificationAction, NotificationObservation
+from server.my_environment import NotificationEnvironment
 
 # Create the app with web interface and README integration
 app = create_app(
-    NotificationOptimizerEnvironment,
-    NotificationOptimizerAction,
-    NotificationOptimizerObservation,
+    NotificationEnvironment,
+    NotificationAction,
+    NotificationObservation,
     env_name="notification_optimizer",
-    max_concurrent_envs=1,  # increase this number to allow more concurrent WebSocket sessions
+    max_concurrent_envs=1,
 )
 
+from fastapi import Request
 
+@app.get("/tasks")
+def get_tasks():
+    return {
+        "tasks": [
+            {
+                "id": "easy",
+                "name": "The Receptive Sprint",
+                "description": "Optimize notifications for a Power User over 15 steps.",
+                "max_steps": 15,
+                "difficulty": "easy"
+            },
+            {
+                "id": "medium",
+                "name": "The Persona Gauntlet",
+                "description": "Handle 3 rotating personas (Casual, Deal Hunter, Night Owl) over 15 steps.",
+                "max_steps": 15,
+                "difficulty": "medium"
+            },
+            {
+                "id": "hard",
+                "name": "The Retention Marathon",
+                "description": "Recover a pre-fatigued Social Butterfly user over 30 steps.",
+                "max_steps": 30,
+                "difficulty": "hard"
+            }
+        ],
+        "action_schema": NotificationAction.model_json_schema()
+    }
 def main(host: str = "0.0.0.0", port: int = 8000):
     """
     Entry point for direct execution via uv run or python -m.
