@@ -1,0 +1,85 @@
+name: notification-optimizer
+version: "1.0.0"
+
+description: >
+  A high-fidelity simulation of Meta-scale push notification optimization.
+  An AI agent learns to decide WHEN, WHAT TYPE, and HOW URGENTLY to send
+  notifications to 5 distinct human behavioral personas, maximizing long-term
+  user retention while avoiding notification fatigue and the catastrophic
+  opt-out event. Features 22-dimensional state space, per-content-type fatigue
+  modeling, and a temporal state machine for realistic user activity patterns.
+
+author: "Team NotifyAI"
+tags:
+  - meta
+  - notifications
+  - reinforcement-learning
+  - engagement-optimization
+  - user-retention
+
+environment:
+  action_class: "models.NotificationAction"
+  observation_class: "models.NotificationObservation"
+  max_steps: 30
+  server_module: "server.app"
+
+tasks:
+  - id: "easy"
+    name: "The Receptive Sprint"
+    description: >
+      Optimize notifications for a single Power User — someone who checks
+      their phone constantly and is hard to fatigue. Learn the basic timing
+      and type-matching rules over 15 steps.
+    max_steps: 15
+    difficulty: "easy"
+    persona: "power_user"
+
+  - id: "medium"
+    name: "The Persona Gauntlet"
+    description: >
+      Handle 3 different user personas in sequence (5 steps each): Casual User,
+      Deal Hunter, and Night Owl. The agent must READ the persona from the state
+      and completely change its strategy for each one.
+    max_steps: 15
+    difficulty: "medium"
+    persona: "rotating"
+
+  - id: "hard"
+    name: "The Retention Marathon"
+    description: >
+      Navigate a Social Butterfly user who starts already fatigued (global_fatigue=0.45)
+      and opts out very easily. The agent must strategically skip notifications to
+      RECOVER the user's fatigue score while still earning positive rewards.
+      Success requires BOTH positive cumulative reward AND fatigue reduction.
+    max_steps: 30
+    difficulty: "hard"
+    persona: "social_butterfly"
+
+endpoints:
+  - path: "/health"
+    method: "GET"
+    description: "Health check — must return 200"
+
+  - path: "/reset"
+    method: "POST"
+    description: "Start a new episode, returns initial observation"
+
+  - path: "/step"
+    method: "POST"
+    description: "Take one action, returns new observation and reward"
+
+  - path: "/state"
+    method: "GET"
+    description: "Returns current observation without taking an action"
+
+  - path: "/tasks"
+    method: "GET"
+    description: "Returns list of tasks and the action schema"
+
+  - path: "/grader"
+    method: "GET"
+    description: "Returns grade for the current completed episode (0.0 to 1.0)"
+
+  - path: "/baseline"
+    method: "GET"
+    description: "Runs baseline rule-based agent on all 3 tasks and returns scores"
