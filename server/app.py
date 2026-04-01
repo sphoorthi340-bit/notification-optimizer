@@ -28,28 +28,14 @@ Usage:
     python -m server.app
 """
 
-try:
-    from openenv.core.env_server.http_server import create_app
-except Exception as e:  # pragma: no cover
-    raise ImportError(
-        "openenv is required for the web interface. Install dependencies with '\n    uv sync\n'"
-    ) from e
+from fastapi import FastAPI
 
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+app = FastAPI()
 
-from models import NotificationAction, NotificationObservation
-from server.my_environment import NotificationEnvironment
+@app.get("/")
+def home():
+    return {"message": "Server running "}
 
-# Create the app with web interface and README integration
-app = create_app(
-    NotificationEnvironment,
-    NotificationAction,
-    NotificationObservation,
-    env_name="notification_optimizer",
-    max_concurrent_envs=1,
-)
 
 from fastapi import Request
 
@@ -78,8 +64,7 @@ def get_tasks():
                 "max_steps": 30,
                 "difficulty": "hard"
             }
-        ],
-        "action_schema": NotificationAction.model_json_schema()
+        ]
     }
 def main(host: str = "0.0.0.0", port: int = 8000):
     """
