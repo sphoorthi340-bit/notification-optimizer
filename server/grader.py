@@ -36,9 +36,13 @@ from typing import List, Dict
 # ─────────────────────────────────────────────────────────────────────────────
 
 def grade_episode(
-    history, task, cumulative_reward,
-    step_count, max_steps, final_global_fatigue=0.0
-):
+    history:            List[Dict],
+    task:               str,
+    cumulative_reward:  float,
+    step_count:         int,
+    max_steps:          int,
+    final_global_fatigue: float = 0.0,
+) -> Dict:
     if task == "easy":
         return grade_easy(history, cumulative_reward, step_count, max_steps)
     elif task == "medium":
@@ -50,7 +54,7 @@ def grade_episode(
     elif task == "deal_chaser":
         return grade_deal_chaser(history, cumulative_reward, step_count, max_steps)
     else:
-        return {"score": 0.0, "breakdown": {"error": f"Unknown task: {task}"}} -> Dict:
+        return {"score": 0.0, "breakdown": {"error": f"Unknown task: {task}"}}
     """
     Main grader entry point. Called by Member A's grade() method.
 
