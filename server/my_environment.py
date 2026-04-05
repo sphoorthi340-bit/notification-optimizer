@@ -15,15 +15,19 @@ from .grader import grade_episode
 
 
 TASK_PERSONA_MAP = {
-    "easy":   "power_user",
-    "medium": "casual",
-    "hard":   "social_butterfly",
+    "easy":        "power_user",
+    "medium":      "casual",
+    "hard":        "social_butterfly",
+    "night_shift": "night_owl",
+    "deal_chaser": "deal_hunter",
 }
 
 MAX_STEPS = {
-    "easy":   15,
-    "medium": 15,
-    "hard":   30,
+    "easy":        15,
+    "medium":      15,
+    "hard":        30,
+    "night_shift": 20,
+    "deal_chaser": 20,
 }
 
 

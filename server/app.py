@@ -47,7 +47,22 @@ def get_tasks():
                 "description": "Recover a pre-fatigued Social Butterfly over 30 steps.",
                 "max_steps": 30,
                 "difficulty": "hard"
+            },
+            {
+                "id": "night_shift",
+                "name": "The Night Shift",
+                "description": "Optimize for a Night Owl — only active 10PM-4AM. Learn strict temporal patterns.",
+                "max_steps": 20,
+                "difficulty": "medium"
+            },
+            {
+                "id": "deal_chaser",
+                "name": "The Deal Chaser",
+                "description": "Serve a Deal Hunter — only promo works. Send during 9AM and 6PM windows.",
+                "max_steps": 20,
+                "difficulty": "medium"
             }
+
         ],
         "action_schema": NotificationAction.model_json_schema()
     }

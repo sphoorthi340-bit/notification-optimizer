@@ -36,13 +36,21 @@ from typing import List, Dict
 # ─────────────────────────────────────────────────────────────────────────────
 
 def grade_episode(
-    history:            List[Dict],
-    task:               str,
-    cumulative_reward:  float,
-    step_count:         int,
-    max_steps:          int,
-    final_global_fatigue: float = 0.0,
-) -> Dict:
+    history, task, cumulative_reward,
+    step_count, max_steps, final_global_fatigue=0.0
+):
+    if task == "easy":
+        return grade_easy(history, cumulative_reward, step_count, max_steps)
+    elif task == "medium":
+        return grade_medium(history, cumulative_reward, step_count, max_steps)
+    elif task == "hard":
+        return grade_hard(history, cumulative_reward, step_count, max_steps, final_global_fatigue)
+    elif task == "night_shift":
+        return grade_night_shift(history, cumulative_reward, step_count, max_steps)
+    elif task == "deal_chaser":
+        return grade_deal_chaser(history, cumulative_reward, step_count, max_steps)
+    else:
+        return {"score": 0.0, "breakdown": {"error": f"Unknown task: {task}"}} -> Dict:
     """
     Main grader entry point. Called by Member A's grade() method.
 
@@ -409,7 +417,113 @@ def grade_hard(
             "interpretation":            _interpret_score(final_score),
         }
     }
+def grade_night_shift(history, cumulative_reward, step_count, max_steps):
+    """
+    Night Shift grader - Night Owl persona, 20 steps.
+    Agent must learn to send only during 10PM-4AM window.
+    Penalizes sends during morning hours heavily.
+    """
+    opted_out = any(h.get("outcome") == "opted_out" for h in history)
+    sends = [h for h in history if h.get("action", {}).get("decision") == "send"]
 
+    # Reward score (40%)
+    MIN_EXPECTED = -8.0
+    MAX_POSSIBLE = 20.0
+    reward_score = (cumulative_reward - MIN_EXPECTED) / (MAX_POSSIBLE - MIN_EXPECTED)
+    reward_score = max(0.0, min(1.0, reward_score))
+
+    # Temporal precision (40%) - did agent avoid morning hours?
+    BAD_HOURS = set(range(8, 18))
+    if sends:
+        bad_sends = sum(1 for h in sends if h.get("hour_of_day", 0) in BAD_HOURS)
+        temporal_score = 1.0 - (bad_sends / len(sends))
+    else:
+        temporal_score = 0.5
+
+    # No opt-out (20%)
+    no_optout_score = 0.0 if opted_out else 1.0
+    if opted_out:
+        reward_score *= 0.3
+
+    final_score = (
+        0.40 * reward_score
+        + 0.40 * temporal_score
+        + 0.20 * no_optout_score
+    )
+    final_score = max(0.0, min(1.0, final_score))
+
+    return {
+        "score": round(final_score, 4),
+        "breakdown": {
+            "task": "night_shift",
+            "cumulative_reward": round(cumulative_reward, 3),
+            "reward_score": round(reward_score, 4),
+            "temporal_precision": round(temporal_score, 4),
+            "no_optout_score": no_optout_score,
+            "opted_out": opted_out,
+            "total_steps": step_count,
+            "sends": len(sends),
+            "interpretation": _interpret_score(final_score),
+        }
+    }
+
+
+def grade_deal_chaser(history, cumulative_reward, step_count, max_steps):
+    """
+    Deal Chaser grader - Deal Hunter persona, 20 steps.
+    Agent must learn to send only promo during 9AM and 6PM windows.
+    """
+    opted_out = any(h.get("outcome") == "opted_out" for h in history)
+    sends = [h for h in history if h.get("action", {}).get("decision") == "send"]
+
+    # Reward score (40%)
+    MIN_EXPECTED = -6.0
+    MAX_POSSIBLE = 18.0
+    reward_score = (cumulative_reward - MIN_EXPECTED) / (MAX_POSSIBLE - MIN_EXPECTED)
+    reward_score = max(0.0, min(1.0, reward_score))
+
+    # Type precision (35%) - did agent send promo?
+    if sends:
+        promo_sends = sum(1 for h in sends
+                         if h.get("action", {}).get("notification_type") == "promo")
+        type_score = promo_sends / len(sends)
+    else:
+        type_score = 0.0
+
+    # Timing precision (25%) - did agent send during peak hours?
+    PEAK_HOURS = {9, 18}
+    if sends:
+        peak_sends = sum(1 for h in sends if h.get("hour_of_day", 0) in PEAK_HOURS)
+        timing_score = peak_sends / len(sends)
+    else:
+        timing_score = 0.0
+
+    if opted_out:
+        reward_score *= 0.3
+
+    final_score = (
+        0.40 * reward_score
+        + 0.35 * type_score
+        + 0.25 * timing_score
+    )
+    final_score = max(0.0, min(1.0, final_score))
+
+    return {
+        "score": round(final_score, 4),
+        "breakdown": {
+            "task": "deal_chaser",
+            "cumulative_reward": round(cumulative_reward, 3),
+            "reward_score": round(reward_score, 4),
+            "type_precision": round(type_score, 4),
+            "timing_precision": round(timing_score, 4),
+            "opted_out": opted_out,
+            "total_steps": step_count,
+            "sends": len(sends),
+            "promo_sends": sum(1 for h in sends
+                              if h.get("action", {}).get("notification_type") == "promo"),
+            "interpretation": _interpret_score(final_score),
+        }
+    }
 
 # ─────────────────────────────────────────────────────────────────────────────
 # HELPER

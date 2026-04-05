@@ -55,6 +55,28 @@ tasks:
     difficulty: "hard"
     persona: "social_butterfly"
 
+  - id: "night_shift"
+    name: "The Night Shift"
+    description: >
+      Optimize notifications for a Night Owl user who is only active
+      between 10PM and 4AM. Sending during morning hours causes maximum
+      frustration. The agent must learn strict temporal patterns and
+      only engage during the user's active window.
+    max_steps: 20
+    difficulty: "medium"
+    persona: "night_owl"
+
+  - id: "deal_chaser"
+    name: "The Deal Chaser"
+    description: >
+      Serve a Deal Hunter who only cares about promo notifications.
+      Social content is guaranteed to be ignored. The agent must learn
+      to send only promo content during the two daily deal-check windows
+      (9AM and 6PM) while avoiding fatigue buildup.
+    max_steps: 20
+    difficulty: "medium"
+    persona: "deal_hunter"
+
 endpoints:
   - path: "/health"
     method: "GET"
