@@ -1,44 +1,31 @@
-# Copyright (c) Meta Platforms, Inc. and affiliates.
-# All rights reserved.
-#
-# This source code is licensed under the BSD-style license found in the
-# LICENSE file in the root directory of this source tree.
-
 """
-FastAPI application for the Notification Optimizer Environment.
-
-This module creates an HTTP server that exposes the NotificationOptimizerEnvironment
-over HTTP and WebSocket endpoints, compatible with EnvClient.
-
-Endpoints:
-    - POST /reset: Reset the environment
-    - POST /step: Execute an action
-    - GET /state: Get current environment state
-    - GET /schema: Get action/observation schemas
-    - WS /ws: WebSocket endpoint for persistent sessions
-
-Usage:
-    # Development (with auto-reload):
-    uvicorn server.app:app --reload --host 0.0.0.0 --port 8000
-
-    # Production:
-    uvicorn server.app:app --host 0.0.0.0 --port 8000 --workers 4
-
-    # Or run directly:
-    python -m server.app
+server/app.py - FastAPI application for Notification Optimizer.
 """
 
-from fastapi import FastAPI
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-app = FastAPI()
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from typing import Optional
 
-@app.get("/")
-def home():
-    return {"message": "Server running "}
+from models import NotificationAction, NotificationObservation
+from server.my_environment import NotificationEnvironment
+
+app = FastAPI(title="Notification Optimizer", version="1.0.0")
+
+# Single shared environment instance
+env = NotificationEnvironment()
 
 
-from fastapi import Request
+# ── HEALTH ────────────────────────────────────────────────────────────
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
+
+# ── TASKS ─────────────────────────────────────────────────────────────
 @app.get("/tasks")
 def get_tasks():
     return {
@@ -53,44 +40,88 @@ def get_tasks():
             {
                 "id": "medium",
                 "name": "The Persona Gauntlet",
-                "description": "Handle 3 rotating personas (Casual, Deal Hunter, Night Owl) over 15 steps.",
+                "description": "Handle 3 rotating personas over 15 steps.",
                 "max_steps": 15,
                 "difficulty": "medium"
             },
             {
                 "id": "hard",
                 "name": "The Retention Marathon",
-                "description": "Recover a pre-fatigued Social Butterfly user over 30 steps.",
+                "description": "Recover a pre-fatigued Social Butterfly over 30 steps.",
                 "max_steps": 30,
                 "difficulty": "hard"
             }
-        ]
+        ],
+        "action_schema": NotificationAction.model_json_schema()
     }
+
+
+# ── RESET ─────────────────────────────────────────────────────────────
+class ResetRequest(BaseModel):
+    task: Optional[str] = "easy"
+
+@app.post("/reset")
+def reset(request: ResetRequest):
+    obs = env.reset(task=request.task)
+    return {
+        "observation": obs.dict(),
+        "task": request.task
+    }
+
+
+# ── STEP ──────────────────────────────────────────────────────────────
+@app.post("/step")
+def step(action: NotificationAction):
+    if env.current_obs is None:
+        raise HTTPException(status_code=400, detail="Call /reset first")
+    obs = env.step(action)
+    return {
+        "observation": obs.dict(),
+        "reward": obs.last_reward,
+        "done": obs.done
+    }
+
+
+# ── STATE ─────────────────────────────────────────────────────────────
+@app.get("/state")
+def state():
+    if env.current_obs is None:
+        raise HTTPException(status_code=400, detail="Call /reset first")
+    return {"observation": env.state().dict()}
+
+
+# ── GRADER ────────────────────────────────────────────────────────────
+@app.get("/grader")
+def grader():
+    if env.current_obs is None:
+        raise HTTPException(status_code=400, detail="Call /reset first")
+    return env.grade()
+
+
+# ── BASELINE ──────────────────────────────────────────────────────────
+@app.get("/baseline")
+def baseline():
+    from llm_agent import rule_based_policy
+    results = {}
+    for task in ["easy", "medium", "hard"]:
+        obs = env.reset(task=task)
+        done = False
+        while not done:
+            obs_dict = obs.dict()
+            action, _ = rule_based_policy(obs_dict)
+            obs = env.step(action)
+            done = obs.done
+        results[task] = env.grade()
+    return results
+
+
+# ── MAIN ──────────────────────────────────────────────────────────────
 def main(host: str = "0.0.0.0", port: int = 8000):
-    """
-    Entry point for direct execution via uv run or python -m.
-
-    This function enables running the server without Docker:
-        uv run --project . server
-        uv run --project . server --port 8001
-        python -m notification_optimizer.server.app
-
-    Args:
-        host: Host address to bind to (default: "0.0.0.0")
-        port: Port number to listen on (default: 8000)
-
-    For production deployments, consider using uvicorn directly with
-    multiple workers:
-        uvicorn notification_optimizer.server.app:app --workers 4
-    """
     import uvicorn
-
     uvicorn.run(app, host=host, port=port)
-
 
 if __name__ == "__main__":
     import argparse
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()

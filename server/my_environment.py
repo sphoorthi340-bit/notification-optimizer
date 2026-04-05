@@ -1,25 +1,36 @@
 """
-server/my_environment.py — The core OpenEnv Environment class.
-
-Stage A: Stub version — returns hardcoded data, just makes the server start.
-Stage B: Wire to Teammate B's simulator (Day 3-4)
-Stage C: Wire to Teammate B's grader (Day 6-7)
+server/my_environment.py - The core OpenEnv Environment class.
+Stage B: Wired to Teammate B's simulator.
 """
 
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-
+from openenv.core.env_server.interfaces import Environment
 from models import NotificationAction, NotificationObservation
 
+from .simulator import UserSimulator
+from .grader import grade_episode
 
-class NotificationEnvironment:
-    """
-    The main environment class. Inherits from OpenEnv's Environment interface.
-    """
+
+TASK_PERSONA_MAP = {
+    "easy":   "power_user",
+    "medium": "casual",
+    "hard":   "social_butterfly",
+}
+
+MAX_STEPS = {
+    "easy":   15,
+    "medium": 15,
+    "hard":   30,
+}
+
+
+class NotificationEnvironment(Environment):
 
     def __init__(self):
+        self.simulator = UserSimulator()
         self.current_task = "easy"
         self.step_count = 0
         self.cumulative_reward = 0.0
@@ -34,34 +45,11 @@ class NotificationEnvironment:
         self.episode_history = []
         self.is_done = False
 
-        self.current_obs = NotificationObservation(
-            hour_of_day=9,
-            day_of_week=1,
-            is_weekend=False,
-            minutes_since_last_activity=15,
-            activity_phase="morning",
-            user_id=1,
-            persona_type="power_user",
-            activity_level="active",
-            app_session_active=True,
-            last_open_hours_ago=0.5,
-            consecutive_ignores=0,
-            notifs_sent_1h=0,
-            notifs_sent_24h=0,
-            open_rate_7d=0.7,
-            fatigue_social=0.0,
-            fatigue_promo=0.0,
-            fatigue_system=0.0,
-            fatigue_reco=0.0,
-            global_fatigue=0.0,
-            content_freshness_score=1.0,
-            pending_content_types=["social", "promo", "system", "reco"],
-            opt_out_risk_score=0.0,
-            step_count=0,
-            last_reward=0.0,
-            episode_cumulative_reward=0.0,
-            done=False
-        )
+        persona = TASK_PERSONA_MAP.get(task, "power_user")
+        self.simulator.reset(persona_type=persona, task=task)
+
+        obs_dict = self.simulator.get_observation()
+        self.current_obs = NotificationObservation(**obs_dict)
         return self.current_obs
 
     def step(self, action: NotificationAction) -> NotificationObservation:
@@ -69,27 +57,43 @@ class NotificationEnvironment:
             self.current_obs.done = True
             return self.current_obs
 
-        # Stage A: simple stub reward
-        reward = 1.0 if action.decision == "send" else 0.1
-        self.cumulative_reward += reward
-        self.step_count += 1
+        obs_before = self.simulator.get_observation()
 
+        outcome = self.simulator.simulate_response(action)
+        reward_dict = self.simulator.compute_reward(action, outcome)
+        reward = reward_dict["total"]
+        self.cumulative_reward += reward
+
+        opted_out = self.simulator.update_state(action, outcome)
+        self.simulator.set_last_reward(reward)
+
+        self.step_count += 1
         self.episode_history.append({
-            "step": self.step_count,
-            "action": action.dict(),
-            "outcome": "opened",
-            "reward": reward,
-            "state_before": self.current_obs.dict()
+            "step":                       self.step_count,
+            "action":                     action.dict(),
+            "outcome":                    outcome,
+            "reward":                     reward,
+            "fatigue_before":             obs_before.get("global_fatigue", 0.0),
+            "fatigue_social_before":      obs_before.get("fatigue_social", 0.0),
+            "fatigue_promo_before":       obs_before.get("fatigue_promo", 0.0),
+            "fatigue_system_before":      obs_before.get("fatigue_system", 0.0),
+            "fatigue_reco_before":        obs_before.get("fatigue_reco", 0.0),
+            "hour_of_day":                obs_before.get("hour_of_day", 0),
+            "persona_type":               obs_before.get("persona_type", "casual"),
+            "consecutive_ignores_before": obs_before.get("consecutive_ignores", 0),
+            "opt_out_risk_before":        obs_before.get("opt_out_risk_score", 0.0),
         })
 
-        max_steps = {"easy": 15, "medium": 15, "hard": 30}.get(self.current_task, 15)
-        if self.step_count >= max_steps:
+        max_steps = MAX_STEPS.get(self.current_task, 15)
+        if opted_out or self.step_count >= max_steps:
             self.is_done = True
 
-        self.current_obs.step_count = self.step_count
-        self.current_obs.last_reward = reward
-        self.current_obs.episode_cumulative_reward = self.cumulative_reward
-        self.current_obs.done = self.is_done
+        obs_dict = self.simulator.get_observation()
+        obs_dict["step_count"] = self.step_count
+        obs_dict["last_reward"] = reward
+        obs_dict["episode_cumulative_reward"] = self.cumulative_reward
+        obs_dict["done"] = self.is_done
+        self.current_obs = NotificationObservation(**obs_dict)
 
         return self.current_obs
 
@@ -99,13 +103,11 @@ class NotificationEnvironment:
         return self.current_obs
 
     def grade(self) -> dict:
-        max_possible = {"easy": 15 * 1.5, "medium": 15 * 1.5, "hard": 30 * 1.5}.get(self.current_task, 22.5)
-        score = self.cumulative_reward / max_possible
-        score = max(0.0, min(1.0, score))
-        return {
-            "task_id": self.current_task,
-            "score": round(score, 4),
-            "cumulative_reward": round(self.cumulative_reward, 2),
-            "steps_taken": self.step_count,
-            "details": {"note": "Stage A stub grader"}
-        }
+        return grade_episode(
+            history=self.episode_history,
+            task=self.current_task,
+            cumulative_reward=self.cumulative_reward,
+            step_count=self.step_count,
+            max_steps=MAX_STEPS.get(self.current_task, 15),
+            final_global_fatigue=self.simulator.global_fatigue,
+        )
