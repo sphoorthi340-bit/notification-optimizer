@@ -15,17 +15,14 @@ from server.my_environment import NotificationEnvironment
 
 app = FastAPI(title="Notification Optimizer", version="1.0.0")
 
-# Single shared environment instance
 env = NotificationEnvironment()
 
 
-# ── HEALTH ────────────────────────────────────────────────────────────
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-# ── TASKS ─────────────────────────────────────────────────────────────
 @app.get("/tasks")
 def get_tasks():
     return {
@@ -56,9 +53,9 @@ def get_tasks():
     }
 
 
-# ── RESET ─────────────────────────────────────────────────────────────
 class ResetRequest(BaseModel):
     task: Optional[str] = "easy"
+
 
 @app.post("/reset")
 def reset(request: ResetRequest):
@@ -69,7 +66,6 @@ def reset(request: ResetRequest):
     }
 
 
-# ── STEP ──────────────────────────────────────────────────────────────
 @app.post("/step")
 def step(action: NotificationAction):
     if env.current_obs is None:
@@ -82,7 +78,6 @@ def step(action: NotificationAction):
     }
 
 
-# ── STATE ─────────────────────────────────────────────────────────────
 @app.get("/state")
 def state():
     if env.current_obs is None:
@@ -90,7 +85,6 @@ def state():
     return {"observation": env.state().dict()}
 
 
-# ── GRADER ────────────────────────────────────────────────────────────
 @app.get("/grader")
 def grader():
     if env.current_obs is None:
@@ -98,7 +92,6 @@ def grader():
     return env.grade()
 
 
-# ── BASELINE ──────────────────────────────────────────────────────────
 @app.get("/baseline")
 def baseline():
     from llm_agent import rule_based_policy
@@ -115,10 +108,10 @@ def baseline():
     return results
 
 
-# ── MAIN ──────────────────────────────────────────────────────────────
-def main(host: str = "0.0.0.0", port: int = 8000):
+def main():
     import uvicorn
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+
 
 if __name__ == "__main__":
     import argparse
