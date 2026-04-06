@@ -1,3 +1,13 @@
+---
+title: Notification Optimizer
+emoji: 🔔
+colorFrom: blue
+colorTo: purple
+sdk: docker
+pinned: false
+app_port: 7860
+---
+
 # 🔔 Notification Optimizer — OpenEnv RL Environment
 
 > Meta sends 3+ billion push notifications daily. Every send is a bet:
