@@ -142,15 +142,14 @@ Each task tests a fundamentally different agent capability:
 ## 📈 Baseline Scores
 
 Scores from running 100 episodes each with rule-based and random policies:
-
-| Task | Random Agent | Rule-Based Agent | LLM Agent (Claude) |
-|------|-------------|-----------------|-------------------|
-| easy | ~0.32 | 0.5032 | TBD |
-| medium | ~0.25 | 0.8007 | TBD |
-| hard | ~0.00 | 0.5970 | TBD |
-| night_shift | ~0.35 | 0.7610 | TBD |
-| deal_chaser | ~0.20 | 0.4075 | TBD |
-| **Average** | **~0.22** | **0.6139** | **TBD** |
+| Task | Random Agent | Rule-Based Agent | LLM Agent |
+|------|-------------|-----------------|-----------|
+| easy | ~0.32 | 0.5380 | TBD |
+| medium | ~0.25 | 0.7502 | TBD |
+| hard | ~0.00 | 0.6081 | TBD |
+| night_shift | ~0.35 | 0.7286 | TBD |
+| deal_chaser | ~0.20 | 0.5320 | TBD |
+| **Average** | **~0.22** | **0.6314** | **TBD** |
 
 The hard task random score of ~0.00 confirms the environment is
 genuinely challenging — random behavior almost always triggers an opt-out.
@@ -267,7 +266,7 @@ docker run -p 7860:7860 notification-optimizer
 
 ## 🤗 HuggingFace Space
 
-Live demo: **[YOUR_HF_SPACE_URL]**
+Live demo: https://huggingface.co/spaces/shanx0545/notification-optimizer
 ```bash
 # Test deployed environment
 curl https://YOUR_HF_SPACE.hf.space/health
