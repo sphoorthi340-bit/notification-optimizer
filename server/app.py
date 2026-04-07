@@ -15,24 +15,19 @@ from models import NotificationAction, NotificationObservation
 from server.my_environment import NotificationEnvironment
 
 app = FastAPI(title="Notification Optimizer", version="1.0.0")
-@app.get("/")
-def root():
-    return {
-        "name": "Notification Optimizer",
-        "description": "Meta-scale push notification RL environment",
-        "endpoints": ["/health", "/tasks", "/reset", "/step", "/state", "/grader", "/baseline"],
-        "docs": "/docs",
-        "space": "https://huggingface.co/spaces/shanx0545/notification-optimizer"
-    }
 from fastapi.responses import JSONResponse
 
+@app.get("")
 @app.get("/")
 def root():
     return JSONResponse(
         content={
             "status": "ok",
             "message": "Notification Optimizer API is live",
-            "check": "/docs"
+            "name": "Notification Optimizer",
+            "endpoints": ["/health", "/tasks", "/reset", "/step", "/state", "/grader", "/baseline"],
+            "docs": "/docs",
+            "space": "https://huggingface.co/spaces/shanx0545/notification-optimizer"
         }
     )
 
