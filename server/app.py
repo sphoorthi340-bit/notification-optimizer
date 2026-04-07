@@ -14,6 +14,15 @@ from models import NotificationAction, NotificationObservation
 from server.my_environment import NotificationEnvironment
 
 app = FastAPI(title="Notification Optimizer", version="1.0.0")
+@app.get("/")
+def root():
+    return {
+        "name": "Notification Optimizer",
+        "description": "Meta-scale push notification RL environment",
+        "endpoints": ["/health", "/tasks", "/reset", "/step", "/state", "/grader", "/baseline"],
+        "docs": "/docs",
+        "space": "https://huggingface.co/spaces/shanx0545/notification-optimizer"
+    }
 
 env = NotificationEnvironment()
 
