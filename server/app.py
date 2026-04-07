@@ -1,3 +1,4 @@
+print("🔥 NEW BUILD LOADED")
 """
 server/app.py - FastAPI application for Notification Optimizer.
 """
