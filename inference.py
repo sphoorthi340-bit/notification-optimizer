@@ -1,209 +1,117 @@
-"""
-inference.py - Baseline demonstration script for Notification Optimizer.
-
-Runs a rule-based agent across all 5 tasks and prints scores.
-No API key required - uses deterministic rule-based policy.
-
-Usage:
-    python inference.py
-    python inference.py --url https://YOUR_HF_SPACE.hf.space
-"""
-
-import argparse
-import json
-import sys
+import asyncio
 import os
+import textwrap
+import json
+from typing import List, Optional
+from openai import OpenAI
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "server"))
+from server.my_environment import NotificationEnvironment
+from models import NotificationAction
 
-# ── Try HTTP mode (deployed) first, fall back to local mode ──────────────────
-def run_local(tasks: list) -> dict:
-    """Run inference directly against local environment (no server needed)."""
-    from server.my_environment import NotificationEnvironment
-    from llm_agent import rule_based_policy
+API_KEY = os.getenv("HF_TOKEN") or "dummy_key"
+API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
+MODEL_NAME = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
+BENCHMARK = "notification-optimizer"
 
-    results = {}
-    for task_id in tasks:
-        env = NotificationEnvironment()
-        obs = env.reset(task=task_id)
-        done = False
-        step = 0
+TASKS = ["easy", "medium", "hard", "night_shift", "deal_chaser"]
 
-        while not done:
-            obs_dict = obs.dict()
-            action, reasoning = rule_based_policy(obs_dict)
-            obs = env.step(action)
-            done = obs.done
-            step += 1
+def log_start(task: str, env: str, model: str) -> None:
+    print(f"[START] task={task} env={env} model={model}", flush=True)
 
-        grade = env.grade()
-        results[task_id] = {
-            "score":              grade["score"],
-            "cumulative_reward":  grade.get("breakdown", {}).get("cumulative_reward", 0),
-            "steps":              step,
-            "breakdown":          grade.get("breakdown", {}),
-        }
+def log_step(step: int, action: str, reward: float, done: bool, error: Optional[str]) -> None:
+    error_val = error if error else "null"
+    done_val = str(done).lower()
+    print(
+        f"[STEP] step={step} action={action} reward={reward:.2f} done={done_val} error={error_val}",
+        flush=True,
+    )
 
-    return results
+def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
+    rewards_str = ",".join(f"{r:.2f}" for r in rewards)
+    print(f"[END] success={str(success).lower()} steps={steps} score={score:.3f} rewards={rewards_str}", flush=True)
 
+SYSTEM_PROMPT = textwrap.dedent(
+    """
+    You are an AI agent managing Meta's push notifications to maximize engagement while avoiding user opt-outs.
+    You will receive a JSON observation of the user's state.
+    You must output a JSON object representing your action.
+    
+    Valid Action Schema:
+    {
+      "decision": "send" | "skip" | "schedule",
+      "notification_type": "social" | "promo" | "system" | "reco",
+      "urgency": "silent" | "low" | "medium" | "high",
+      "schedule_delay_mins": 0 | 15 | 30 | 60 | 120
+    }
+    
+    Reply ONLY with valid JSON. Do not include markdown formatting or explanations.
+    """
+).strip()
 
-def run_http(base_url: str, tasks: list) -> dict:
-    """Run inference against a deployed HTTP server."""
+def get_model_action(client: OpenAI, obs: dict) -> NotificationAction:
+    user_prompt = f"Current User State: {json.dumps(obs)}"
+    
     try:
-        import httpx
-    except ImportError:
-        print("httpx not installed. Run: pip install httpx")
-        sys.exit(1)
+        completion = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.1,
+            max_tokens=150,
+        )
+        text = (completion.choices[0].message.content or "").strip()
+        text = text.replace("```json", "").replace("```", "").strip()
+        
+        action_dict = json.loads(text)
+        return NotificationAction(**action_dict), text
+    except Exception as exc:
+        fallback = NotificationAction(decision="skip")
+        return fallback, str(fallback.dict())
 
-    base_url = base_url.rstrip("/")
-    results = {}
+async def run_task(client: OpenAI, task_name: str):
+    env = NotificationEnvironment()
+    obs = env.reset(task=task_name)
+    
+    rewards: List[float] = []
+    steps_taken = 0
+    success = False
+    score = 0.0
+    
+    log_start(task=task_name, env=BENCHMARK, model=MODEL_NAME)
+    
+    try:
+        while not obs.done:
+            steps_taken += 1
+            action, raw_action_str = get_model_action(client, obs.dict())
+            
+            try:
+                obs = env.step(action)
+                error = None
+            except Exception as e:
+                error = str(e)
+            
+            reward = obs.last_reward
+            rewards.append(reward)
+            
+            action_log_str = json.dumps(action.dict(), separators=(',', ':'))
+            log_step(step=steps_taken, action=action_log_str, reward=reward, done=obs.done, error=error)
+            
+            if obs.done or error:
+                break
+                
+        grade_data = env.grade()
+        score = grade_data["score"]
+        success = score > 0.0
+        
+    finally:
+        log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
 
-    from llm_agent import rule_based_policy
-
-    with httpx.Client(timeout=30.0) as client:
-        # Health check
-        resp = client.get(f"{base_url}/health")
-        if resp.status_code != 200:
-            print(f"[ERROR] Server not healthy: {resp.status_code}")
-            sys.exit(1)
-        print(f"[OK] Server healthy at {base_url}\n")
-
-        for task_id in tasks:
-            # Reset
-            resp = client.post(
-                f"{base_url}/reset",
-                json={"task": task_id}
-            )
-            if resp.status_code != 200:
-                print(f"[ERROR] Reset failed for task '{task_id}': {resp.text}")
-                continue
-
-            obs = resp.json()["observation"]
-            done = False
-            step = 0
-
-            while not done:
-                action, _ = rule_based_policy(obs)
-                action_dict = {
-                    "decision":             action.decision,
-                    "notification_type":    action.notification_type,
-                    "urgency":              action.urgency,
-                    "schedule_delay_mins":  action.schedule_delay_mins,
-                }
-                resp = client.post(f"{base_url}/step", json=action_dict)
-                if resp.status_code != 200:
-                    print(f"[ERROR] Step failed: {resp.text}")
-                    break
-
-                data = resp.json()
-                obs  = data["observation"]
-                done = data.get("done", False)
-                step += 1
-
-            # Grade
-            resp = client.get(f"{base_url}/grader")
-            grade = resp.json()
-            results[task_id] = {
-                "score":             grade["score"],
-                "cumulative_reward": grade.get("breakdown", {}).get("cumulative_reward", 0),
-                "steps":             step,
-                "breakdown":         grade.get("breakdown", {}),
-            }
-
-    return results
-
-
-def print_results(results: dict):
-    """Print a clean results table."""
-    print("\n" + "="*60)
-    print("  NOTIFICATION OPTIMIZER — INFERENCE RESULTS")
-    print("="*60)
-    print(f"  {'Task':<15} {'Score':>8} {'Reward':>10} {'Steps':>7}")
-    print("  " + "-"*44)
-
-    for task_id, r in results.items():
-        score  = r["score"]
-        reward = r["cumulative_reward"]
-        steps  = r["steps"]
-        bar    = "█" * int(score * 20)
-        print(f"  {task_id:<15} {score:>8.4f} {reward:>10.3f} {steps:>7}")
-        print(f"  {'':15} [{bar:<20}] {score*100:.1f}%")
-
-    print("="*60)
-    avg = sum(r["score"] for r in results.values()) / len(results)
-    print(f"  Average Score: {avg:.4f}")
-    print("="*60)
-
-    # Validate all scores in [0.0, 1.0]
-    all_valid = all(0.0 <= r["score"] <= 1.0 for r in results.values())
-    print(f"\n  Score range check [0.0, 1.0]: {'PASS' if all_valid else 'FAIL'}")
-    print(f"  Tasks completed: {len(results)}/5")
-    print()
-
-
-def main():
-    parser = argparse.ArgumentParser(
-        description="Run baseline inference on Notification Optimizer environment"
-    )
-    parser.add_argument(
-        "--url",
-        type=str,
-        default=None,
-        help="Base URL of deployed server (e.g. https://your-space.hf.space). "
-             "If not provided, runs locally."
-    )
-    parser.add_argument(
-        "--tasks",
-        nargs="+",
-        default=["easy", "medium", "hard", "night_shift", "deal_chaser"],
-        help="Tasks to run (default: all 5)"
-    )
-    parser.add_argument(
-        "--runs",
-        type=int,
-        default=1,
-        help="Number of runs per task (default: 1)"
-    )
-    args = parser.parse_args()
-
-    print("\n" + "="*60)
-    print("  NOTIFICATION OPTIMIZER — BASELINE INFERENCE")
-    print("="*60)
-    print(f"  Mode:  {'HTTP → ' + args.url if args.url else 'Local (no server needed)'}")
-    print(f"  Tasks: {args.tasks}")
-    print(f"  Agent: Rule-based policy (deterministic)")
-    print("="*60 + "\n")
-
-    all_results = {}
-
-    for run in range(args.runs):
-        if args.runs > 1:
-            print(f"\n--- Run {run+1}/{args.runs} ---")
-
-        if args.url:
-            results = run_http(args.url, args.tasks)
-        else:
-            results = run_local(args.tasks)
-
-        for task_id, r in results.items():
-            if task_id not in all_results:
-                all_results[task_id] = []
-            all_results[task_id].append(r["score"])
-
-        print_results(results)
-
-    # If multiple runs, print averages
-    if args.runs > 1:
-        print("\n" + "="*60)
-        print("  AVERAGE SCORES ACROSS ALL RUNS")
-        print("="*60)
-        for task_id, scores in all_results.items():
-            avg = sum(scores) / len(scores)
-            print(f"  {task_id:<15} avg={avg:.4f}  "
-                  f"min={min(scores):.4f}  max={max(scores):.4f}")
-        print("="*60)
-
+async def main() -> None:
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+    for task in TASKS:
+        await run_task(client, task)
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
