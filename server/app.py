@@ -23,6 +23,17 @@ def root():
         "docs": "/docs",
         "space": "https://huggingface.co/spaces/shanx0545/notification-optimizer"
     }
+from fastapi.responses import JSONResponse
+
+@app.get("/")
+def root():
+    return JSONResponse(
+        content={
+            "status": "ok",
+            "message": "Notification Optimizer API is live",
+            "check": "/docs"
+        }
+    )
 
 env = NotificationEnvironment()
 
