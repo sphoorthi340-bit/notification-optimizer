@@ -98,15 +98,21 @@ def reset(request: ResetRequest):
 
 
 @app.post("/step")
-def step(action: NotificationAction):
-    if env.current_obs is None:
-        raise HTTPException(status_code=400, detail="Call /reset first")
-    obs = env.step(action)
-    return {
-        "observation": obs.dict(),
-        "reward": obs.last_reward,
-        "done": obs.done
-    }
+async def step_env(action: dict):
+    global env
+    try:
+        action_obj = NotificationAction(**action)
+        # Unpack the 4 tuple items
+        obs, reward, done, info = env.step(action_obj)
+        
+        return {
+            "observation": obs.model_dump(),
+            "reward": reward,
+            "done": done,
+            "info": info
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/state")

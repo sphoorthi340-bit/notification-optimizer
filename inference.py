@@ -13,7 +13,7 @@ MODEL_NAME = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 BENCHMARK = "notification-optimizer"
 
 # Point this at your live Space URL
-ENV_API_URL = "https://shanx0545-notification-optimizer.hf.space"
+ENV_API_URL = os.getenv("ENV_API_URL", "https://shanx0545-notification-optimizer.hf.space")
 TASKS = ["easy", "medium", "hard", "night_shift", "deal_chaser"]
 
 def log_start(task: str, env: str, model: str) -> None:
