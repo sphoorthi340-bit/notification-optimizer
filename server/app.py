@@ -91,8 +91,10 @@ class ResetRequest(BaseModel):
 
 @app.post("/reset")
 async def reset(request: Optional[ResetRequest] = None):
-    # If the validator sends no body, default to "easy"
-    task_name = request.task if request and request.task else "easy"
+    # This logic handles cases where the validator sends NO body at all
+    task_name = "easy" # Default fallback
+    if request and request.task:
+        task_name = request.task
     
     async with env_lock:
         obs = env.reset(task=task_name)
