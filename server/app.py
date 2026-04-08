@@ -147,7 +147,7 @@ def baseline():
     baseline_env = NotificationEnvironment()
     results = {}
     
-    for task in ["easy", "medium", "hard"]:
+    for task in ["easy", "medium", "hard", "night_shift", "deal_chaser"]:
         obs = baseline_env.reset(task=task)
         done = False
         while not done:
