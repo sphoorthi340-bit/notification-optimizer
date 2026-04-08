@@ -56,7 +56,7 @@ class NotificationEnvironment(Environment):
         self.current_obs = NotificationObservation(**obs_dict)
         return self.current_obs
 
-def step(self, action: NotificationAction) -> tuple[NotificationObservation, float, bool, dict]:
+    def step(self, action: NotificationAction) -> tuple[NotificationObservation, float, bool, dict]:
         if self.is_done:
             self.current_obs.done = True
             return self.current_obs, 0.0, True, {}
@@ -74,7 +74,7 @@ def step(self, action: NotificationAction) -> tuple[NotificationObservation, flo
         self.step_count += 1
         self.episode_history.append({
             "step":                       self.step_count,
-            "action":                     action.dict(),
+            "action":                     action.model_dump() if hasattr(action, 'model_dump') else action.dict(),
             "outcome":                    outcome,
             "reward":                     reward,
             "fatigue_before":             obs_before.get("global_fatigue", 0.0),

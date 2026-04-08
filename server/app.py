@@ -5,6 +5,7 @@ server/app.py - FastAPI application for Notification Optimizer.
 
 import sys
 import os
+import asyncio
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi import FastAPI, HTTPException
@@ -13,9 +14,13 @@ from typing import Optional
 
 from models import NotificationAction, NotificationObservation
 from server.my_environment import NotificationEnvironment
+from fastapi.responses import JSONResponse
 
 app = FastAPI(title="Notification Optimizer", version="1.0.0")
-from fastapi.responses import JSONResponse
+
+# Global environment and a lock to prevent concurrent evaluation corruption
+env = NotificationEnvironment()
+env_lock = asyncio.Lock()
 
 @app.get("")
 @app.get("/")
@@ -30,9 +35,6 @@ def root():
             "space": "https://huggingface.co/spaces/shanx0545/notification-optimizer"
         }
     )
-
-env = NotificationEnvironment()
-
 
 @app.get("/health")
 def health():
@@ -89,59 +91,74 @@ class ResetRequest(BaseModel):
 
 
 @app.post("/reset")
-def reset(request: ResetRequest):
-    obs = env.reset(task=request.task)
-    return {
-        "observation": obs.dict(),
-        "task": request.task
-    }
+async def reset(request: ResetRequest):
+    async with env_lock:
+        obs = env.reset(task=request.task)
+        return {
+            "observation": obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict(),
+            "task": request.task
+        }
 
 
 @app.post("/step")
 async def step_env(action: dict):
-    global env
-    try:
-        action_obj = NotificationAction(**action)
-        # Unpack the 4 tuple items
-        obs, reward, done, info = env.step(action_obj)
-        
-        return {
-            "observation": obs.model_dump(),
-            "reward": reward,
-            "done": done,
-            "info": info
-        }
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    async with env_lock:
+        try:
+            action_obj = NotificationAction(**action)
+            # Unpack the 4 tuple items
+            obs, reward, done, info = env.step(action_obj)
+            
+            return {
+                "observation": obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict(),
+                "reward": reward,
+                "done": done,
+                "info": info
+            }
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/state")
-def state():
-    if env.current_obs is None:
-        raise HTTPException(status_code=400, detail="Call /reset first")
-    return {"observation": env.state().dict()}
+async def state():
+    async with env_lock:
+        if env.current_obs is None:
+            raise HTTPException(status_code=400, detail="Call /reset first")
+        obs = env.state()
+        return {"observation": obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict()}
 
 
 @app.get("/grader")
-def grader():
-    if env.current_obs is None:
-        raise HTTPException(status_code=400, detail="Call /reset first")
-    return env.grade()
+async def grader():
+    async with env_lock:
+        if env.current_obs is None:
+            raise HTTPException(status_code=400, detail="Call /reset first")
+        return env.grade()
 
 
 @app.get("/baseline")
 def baseline():
-    from llm_agent import rule_based_policy
+    # Instantiate a completely fresh environment just for the baseline test
+    # This completely prevents it from polluting the global state!
+    try:
+        from llm_agent import rule_based_policy
+    except ImportError:
+        return {"error": "llm_agent.py not found. Skipping baseline."}
+        
+    baseline_env = NotificationEnvironment()
     results = {}
+    
     for task in ["easy", "medium", "hard"]:
-        obs = env.reset(task=task)
+        obs = baseline_env.reset(task=task)
         done = False
         while not done:
-            obs_dict = obs.dict()
-            action, _ = rule_based_policy(obs_dict)
-            obs = env.step(action)
-            done = obs.done
-        results[task] = env.grade()
+            obs_dict = obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict()
+            action_dict, _ = rule_based_policy(obs_dict)
+            action_obj = NotificationAction(**action_dict)
+            
+            # Safely unpack the tuple
+            obs, reward, done, info = baseline_env.step(action_obj)
+            
+        results[task] = baseline_env.grade()
     return results
 
 
