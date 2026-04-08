@@ -56,10 +56,10 @@ class NotificationEnvironment(Environment):
         self.current_obs = NotificationObservation(**obs_dict)
         return self.current_obs
 
-    def step(self, action: NotificationAction) -> tuple[NotificationObservation, float, bool, dict]:
+def step(self, action: NotificationAction) -> tuple[NotificationObservation, float, bool, dict]:
         if self.is_done:
             self.current_obs.done = True
-           return self.current_obs, reward, self.is_done, {}
+            return self.current_obs, 0.0, True, {}
 
         obs_before = self.simulator.get_observation()
 
@@ -99,7 +99,7 @@ class NotificationEnvironment(Environment):
         obs_dict["done"] = self.is_done
         self.current_obs = NotificationObservation(**obs_dict)
 
-        return self.current_obs
+        return self.current_obs, reward, self.is_done, {}
 
     def state(self) -> NotificationObservation:
         if self.current_obs is None:
