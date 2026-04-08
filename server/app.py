@@ -89,14 +89,16 @@ def get_tasks():
 class ResetRequest(BaseModel):
     task: Optional[str] = "easy"
 
-
 @app.post("/reset")
-async def reset(request: ResetRequest):
+async def reset(request: Optional[ResetRequest] = None):
+    # If the validator sends no body, default to "easy"
+    task_name = request.task if request and request.task else "easy"
+    
     async with env_lock:
-        obs = env.reset(task=request.task)
+        obs = env.reset(task=task_name)
         return {
             "observation": obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict(),
-            "task": request.task
+            "task": task_name
         }
 
 
