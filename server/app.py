@@ -59,8 +59,13 @@ class ResetRequest(BaseModel):
     task: Optional[str] = "easy"
 
 
+from fastapi import FastAPI, HTTPException, Body # 1. Update this import line!
+
+# ... (keep other code)
+
 @app.post("/reset")
-async def reset(request: Optional[ResetRequest] = Body(None)):
+async def reset(request: Optional[ResetRequest] = Body(None)): # 2. Added Body(None)
+    # If request is None or has no task, default to "easy"
     task_name = "easy"
     if request and hasattr(request, 'task') and request.task:
         task_name = request.task
