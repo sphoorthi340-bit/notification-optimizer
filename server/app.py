@@ -8,10 +8,7 @@ import os
 import asyncio
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fastapi import FastAPI, HTTPException, Body
-from pydantic import BaseModel
-from typing import Optional
-
+from fastapi import FastAPI, HTTPException, Request
 from models import NotificationAction, NotificationObservation
 from my_environment import NotificationEnvironment
 from fastapi.responses import JSONResponse
@@ -21,6 +18,7 @@ app = FastAPI(title="Notification Optimizer", version="1.0.0")
 # Global environment and a lock to prevent concurrent evaluation corruption
 env = NotificationEnvironment()
 env_lock = asyncio.Lock()
+
 
 @app.get("")
 @app.get("/")
@@ -36,6 +34,7 @@ def root():
         }
     )
 
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -45,31 +44,35 @@ def health():
 def get_tasks():
     return {
         "tasks": [
-            {"id": "easy", "name": "The Receptive Sprint", "max_steps": 15, "difficulty": "easy"},
-            {"id": "medium", "name": "The Persona Gauntlet", "max_steps": 15, "difficulty": "medium"},
-            {"id": "hard", "name": "The Retention Marathon", "max_steps": 30, "difficulty": "hard"},
-            {"id": "night_shift", "name": "The Night Shift", "max_steps": 20, "difficulty": "medium"},
-            {"id": "deal_chaser", "name": "The Deal Chaser", "max_steps": 20, "difficulty": "medium"}
+            {"id": "easy",        "name": "The Receptive Sprint",   "max_steps": 15, "difficulty": "easy"},
+            {"id": "medium",      "name": "The Persona Gauntlet",   "max_steps": 15, "difficulty": "medium"},
+            {"id": "hard",        "name": "The Retention Marathon", "max_steps": 30, "difficulty": "hard"},
+            {"id": "night_shift", "name": "The Night Shift",        "max_steps": 20, "difficulty": "medium"},
+            {"id": "deal_chaser", "name": "The Deal Chaser",        "max_steps": 20, "difficulty": "medium"}
         ],
         "action_schema": NotificationAction.model_json_schema()
     }
 
 
-class ResetRequest(BaseModel):
-    task: Optional[str] = "easy"
-
-
-from fastapi import FastAPI, HTTPException, Body # 1. Update this import line!
-
-# ... (keep other code)
-
 @app.post("/reset")
-async def reset(request: Optional[ResetRequest] = Body(None)): # 2. Added Body(None)
-    # If request is None or has no task, default to "easy"
-    task_name = "easy"
-    if request and hasattr(request, 'task') and request.task:
-        task_name = request.task
-        
+async def reset(request: Request):
+    """
+    Accepts POST with:
+      - No body at all
+      - Empty body ""
+      - {}
+      - {"task": "hard"}
+    All cases are handled safely.
+    """
+    task_name = "easy"  # safe default
+    try:
+        body = await request.json()
+        if body and isinstance(body, dict) and body.get("task"):
+            task_name = body["task"]
+    except Exception:
+        # Catches: empty body, missing Content-Type, malformed JSON — all fine
+        pass
+
     async with env_lock:
         obs = env.reset(task=task_name)
         obs_data = obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict()
@@ -86,7 +89,6 @@ async def step_env(action: dict):
             action_obj = NotificationAction(**action)
             obs, reward, done, info = env.step(action_obj)
             obs_data = obs.model_dump() if hasattr(obs, 'model_dump') else obs.dict()
-            
             return {
                 "observation": obs_data,
                 "reward": reward,
@@ -121,7 +123,7 @@ def baseline():
         from llm_agent import rule_based_policy
     except ImportError:
         return {"error": "llm_agent.py not found"}
-        
+
     baseline_env = NotificationEnvironment()
     results = {}
     for task in ["easy", "medium", "hard", "night_shift", "deal_chaser"]:
@@ -135,6 +137,7 @@ def baseline():
         results[task] = baseline_env.grade()
     return results
 
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=7860)
