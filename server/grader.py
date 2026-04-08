@@ -35,6 +35,7 @@ from typing import List, Dict
 # PUBLIC ENTRY POINT
 # ─────────────────────────────────────────────────────────────────────────────
 
+─────────────────────────────────────────────────────────────────────────────
 def grade_episode(
     history:            List[Dict],
     task:               str,
@@ -43,6 +44,9 @@ def grade_episode(
     max_steps:          int,
     final_global_fatigue: float = 0.0,
 ) -> Dict:
+    """
+    Main grader entry point. Called by Member A's grade() method.
+    """
     if task == "easy":
         return grade_easy(history, cumulative_reward, step_count, max_steps)
     elif task == "medium":
@@ -55,35 +59,6 @@ def grade_episode(
         return grade_deal_chaser(history, cumulative_reward, step_count, max_steps)
     else:
         return {"score": 0.0, "breakdown": {"error": f"Unknown task: {task}"}}
-    """
-    Main grader entry point. Called by Member A's grade() method.
-
-    Args:
-        history:              List of StepRecord dicts.
-        task:                 "easy" | "medium" | "hard"
-        cumulative_reward:    Total reward accumulated in episode.
-        step_count:           How many steps were taken.
-        max_steps:            Max allowed steps for this task.
-        final_global_fatigue: Global fatigue at episode end (needed for hard task).
-
-    Returns:
-        {"score": float [0,1], "breakdown": dict}
-    """
-    if task == "easy":
-        return grade_easy(history, cumulative_reward, step_count, max_steps)
-    elif task == "medium":
-        return grade_medium(history, cumulative_reward, step_count, max_steps)
-    elif task == "hard":
-        return grade_hard(history, cumulative_reward, step_count, max_steps, final_global_fatigue)
-    else:
-        return {"score": 0.0, "breakdown": {"error": f"Unknown task: {task}"}}
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# TASK 1 — EASY: "The Receptive Sprint"
-# Persona: Power User (always high engagement)
-# Steps: 15 | Goal: Maximize cumulative reward
-# ─────────────────────────────────────────────────────────────────────────────
 
 def grade_easy(
     history:           List[Dict],
