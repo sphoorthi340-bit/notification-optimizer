@@ -92,7 +92,7 @@ class ResetRequest(BaseModel):
 @app.post("/reset")
 async def reset(request: Optional[ResetRequest] = None):
     # This logic handles cases where the validator sends NO body at all
-    task_name = "easy" # Default fallback
+    task_name = "easy" 
     if request and request.task:
         task_name = request.task
     
