@@ -1,255 +1,302 @@
 ---
-title: Notification Optimizer Environment Server
-emoji: 🏓
+title: Notification Optimizer
+emoji: 🔔
 colorFrom: blue
 colorTo: purple
 sdk: docker
 pinned: false
-app_port: 8000
-base_path: /web
-tags:
-  - openenv
+app_port: 7860
 ---
 
-# Notification Optimizer Environment
+# 🔔 Notification Optimizer — OpenEnv RL Environment
 
-A simple test environment that echoes back messages. Perfect for testing the env APIs as well as demonstrating environment usage patterns.
+> Meta sends 3+ billion push notifications daily. Every send is a bet:
+> too many → user opts out permanently. Too few → missed engagement.
+> This environment trains an AI agent to master that exact tradeoff.
 
-## Quick Start
+---
 
-The simplest way to use the Notification Optimizer environment is through the `NotificationOptimizerEnv` class:
+## 🎯 The Problem
 
-```python
-from notification_optimizer import NotificationOptimizerAction, NotificationOptimizerEnv
+Notification fatigue is one of the most critical challenges in large-scale
+social platforms. A single bad notification at 3AM to a sleeping user can
+trigger a permanent opt-out — losing that user's engagement forever.
 
-try:
-    # Create environment from Docker image
-    notification_optimizerenv = NotificationOptimizerEnv.from_docker_image("notification_optimizer-env:latest")
+This environment simulates Meta's notification decision system at the
+individual user level, where an RL agent learns:
+- **WHEN** to send (time of day, user activity state)
+- **WHAT** to send (social, promo, system, recommendation)
+- **HOW URGENTLY** to present it (silent, low, medium, high)
+- **WHETHER** to send at all (sometimes skipping is the right move)
 
-    # Reset
-    result = notification_optimizerenv.reset()
-    print(f"Reset: {result.observation.echoed_message}")
+The key insight: **a well-timed skip is worth more than a poorly-timed send.**
 
-    # Send multiple messages
-    messages = ["Hello, World!", "Testing echo", "Final message"]
+---
 
-    for msg in messages:
-        result = notification_optimizerenv.step(NotificationOptimizerAction(message=msg))
-        print(f"Sent: '{msg}'")
-        print(f"  → Echoed: '{result.observation.echoed_message}'")
-        print(f"  → Length: {result.observation.message_length}")
-        print(f"  → Reward: {result.reward}")
+## 🧠 What Makes This Environment Complex
 
-finally:
-    # Always clean up
-    notification_optimizerenv.close()
-```
+### 22-Dimensional State Space
+The agent observes a rich state covering 7 dimensions of user reality:
 
-That's it! The `NotificationOptimizerEnv.from_docker_image()` method handles:
-- Starting the Docker container
-- Waiting for the server to be ready
-- Connecting to the environment
-- Container cleanup when you call `close()`
+| Group | Fields | What It Captures |
+|-------|--------|-----------------|
+| Temporal | hour, day, phase, weekend | When the user is active |
+| Identity | user_id, persona_type | Who the user is |
+| Behavioral | activity_level, session_active, ignores | What the user is doing |
+| History | notifs_1h, notifs_24h, open_rate_7d | Recent notification patterns |
+| Per-Type Fatigue | fatigue_social, fatigue_promo, fatigue_system, fatigue_reco | Type-specific burnout |
+| Content | freshness_score, pending_types | What content is available |
+| Risk | opt_out_risk_score | Probability of permanent opt-out |
 
-## Building the Docker Image
+### Per-Content-Type Fatigue (Key Differentiator)
+Unlike naive systems that track total notification count, this environment
+models fatigue **independently per content type**. A user fatigued on
+promotional content can still engage enthusiastically with social updates.
 
-Before using the environment, you need to build the Docker image:
+fatigue_social:  0.85  ← burned out on friend updates
+fatigue_promo:   0.02  ← still receptive to deals
+fatigue_system:  0.10  ← neutral on app updates
+fatigue_reco:    0.45  ← moderately tired of recommendations
+global_fatigue:  0.42  ← weighted average
 
+### 5 Distinct Human Personas
+Each user persona has unique psychology, active hours, content preferences,
+and opt-out thresholds — requiring genuinely different agent strategies:
+
+| Persona | Active Hours | Loves | Hates | Opt-Out Threshold |
+|---------|-------------|-------|-------|-------------------|
+| Power User | 6AM–11PM | social, reco | — | 0.90 (very tolerant) |
+| Casual | 12–2PM, 7–10PM | social | promo | 0.55 (moderate) |
+| Night Owl | 10PM–4AM | reco, system | 8AM–11AM | 0.65 |
+| Deal Hunter | 9–11AM, 6–8PM | promo (2×) | social (0.05×) | 0.45 (low) |
+| Social Butterfly | 10AM–10PM | social (1.8×) | promo (0.02×) | 0.40 (lowest) |
+
+### Multi-Objective Reward Function
+The reward signal reflects real business objectives:
+reward = 0.6 × engagement + 0.3 × retention + 0.1 × revenue
+engagement: opened_and_clicked=+1.5, opened=+1.0,
+dismissed=-0.3, ignored=-0.5, opted_out=-3.0
+retention:  smart_skip_when_fatigued=+0.2, opt_out=-2.0
+revenue:    promo_clicked=+0.8
+
+Smart skipping is rewarded — the agent learns that restraint builds
+long-term retention, while spam destroys it permanently.
+
+---
+
+## ⚡ Action Space
+
+| Field | Values | Description |
+|-------|--------|-------------|
+| `decision` | send, skip, schedule | Core decision |
+| `notification_type` | social, promo, system, reco | Content category |
+| `urgency` | silent, low, medium, high | Presentation intensity |
+| `schedule_delay_mins` | 0, 15, 30, 60, 120 | Delay in minutes |
+
+**240 distinct action combinations** (3 × 4 × 4 × 5)
+
+---
+
+## 🎮 The 5 Tasks
+
+Each task tests a fundamentally different agent capability:
+
+### Task 1 — Easy: "The Receptive Sprint"
+- **Persona:** Power User (high tolerance, wide active window)
+- **Steps:** 15
+- **Agent Must Learn:** Basic timing and type matching
+- **Unique Mechanic:** In-session engagement boost (+0.30 when app is open)
+- **Random Score:** ~0.32 | **Good Agent:** ~0.65+
+
+### Task 2 — Medium: "The Persona Gauntlet"
+- **Persona:** Rotates every 5 steps: Casual → Deal Hunter → Night Owl
+- **Steps:** 15
+- **Agent Must Learn:** Read `persona_type` field and completely switch strategy mid-episode
+- **Unique Mechanic:** Strategy that works for Casual HURTS Deal Hunter
+- **Random Score:** ~0.25 | **Good Agent:** ~0.75+
+
+### Task 3 — Hard: "The Retention Marathon"
+- **Persona:** Social Butterfly (lowest opt-out threshold: 0.40)
+- **Starting State:** `global_fatigue = 0.45` (pre-fatigued!)
+- **Steps:** 30
+- **Agent Must Learn:** Strategic skipping to RECOVER fatigue while earning rewards
+- **Unique Mechanic:** Opt-out = immediate score of 0.0, no partial credit
+- **Random Score:** ~0.00 | **Good Agent:** ~0.55+
+
+### Task 4 — Medium: "The Night Shift"
+- **Persona:** Night Owl (active 10PM–4AM only)
+- **Steps:** 20
+- **Agent Must Learn:** Strict temporal awareness — morning sends trigger maximum frustration
+- **Unique Mechanic:** 8AM–11AM sends get 0.05× engagement multiplier
+- **Random Score:** ~0.35 | **Good Agent:** ~0.70+
+
+### Task 5 — Medium: "The Deal Chaser"
+- **Persona:** Deal Hunter (2× promo multiplier, 0.05× social multiplier)
+- **Steps:** 20
+- **Agent Must Learn:** Type precision — social sends are guaranteed ignores
+- **Unique Mechanic:** Promo at 9AM or 6PM gets +0.40 engagement bonus
+- **Random Score:** ~0.20 | **Good Agent:** ~0.60+
+
+---
+
+## 📈 Baseline Scores
+
+Scores from running 100 episodes each with rule-based and random policies:
+| Task | Random Agent | Rule-Based Agent | LLM Agent |
+|------|-------------|-----------------|-----------|
+| easy | ~0.32 | 0.5380 | TBD |
+| medium | ~0.25 | 0.7502 | TBD |
+| hard | ~0.00 | 0.6081 | TBD |
+| night_shift | ~0.35 | 0.7286 | TBD |
+| deal_chaser | ~0.20 | 0.5320 | TBD |
+| **Average** | **~0.22** | **0.6314** | **TBD** |
+
+The hard task random score of ~0.00 confirms the environment is
+genuinely challenging — random behavior almost always triggers an opt-out.
+
+---
+
+## 🚀 Quick Start
+
+### Install
 ```bash
-# From project root
-docker build -t notification_optimizer-env:latest -f server/Dockerfile .
+pip install openenv-core fastapi uvicorn pydantic numpy anthropic httpx
 ```
 
-## Deploying to Hugging Face Spaces
-
-You can easily deploy your OpenEnv environment to Hugging Face Spaces using the `openenv push` command:
-
+### Run Server
 ```bash
-# From the environment directory (where openenv.yaml is located)
-openenv push
-
-# Or specify options
-openenv push --namespace my-org --private
+uvicorn server.app:app --host 0.0.0.0 --port 8000
 ```
 
-The `openenv push` command will:
-1. Validate that the directory is an OpenEnv environment (checks for `openenv.yaml`)
-2. Prepare a custom build for Hugging Face Docker space (enables web interface)
-3. Upload to Hugging Face (ensuring you're logged in)
-
-### Prerequisites
-
-- Authenticate with Hugging Face: The command will prompt for login if not already authenticated
-
-### Options
-
-- `--directory`, `-d`: Directory containing the OpenEnv environment (defaults to current directory)
-- `--repo-id`, `-r`: Repository ID in format 'username/repo-name' (defaults to 'username/env-name' from openenv.yaml)
-- `--base-image`, `-b`: Base Docker image to use (overrides Dockerfile FROM)
-- `--private`: Deploy the space as private (default: public)
-
-### Examples
-
+### Test Endpoints
 ```bash
-# Push to your personal namespace (defaults to username/env-name from openenv.yaml)
-openenv push
-
-# Push to a specific repository
-openenv push --repo-id my-org/my-env
-
-# Push with a custom base image
-openenv push --base-image ghcr.io/meta-pytorch/openenv-base:latest
-
-# Push as a private space
-openenv push --private
-
-# Combine options
-openenv push --repo-id my-org/my-env --base-image custom-base:latest --private
+curl http://localhost:8000/health
+curl http://localhost:8000/tasks
+curl -X POST http://localhost:8000/reset \
+     -H "Content-Type: application/json" \
+     -d '{"task": "easy"}'
 ```
 
-After deployment, your space will be available at:
-`https://huggingface.co/spaces/<repo-id>`
-
-The deployed space includes:
-- **Web Interface** at `/web` - Interactive UI for exploring the environment
-- **API Documentation** at `/docs` - Full OpenAPI/Swagger interface
-- **Health Check** at `/health` - Container health monitoring
-- **WebSocket** at `/ws` - Persistent session endpoint for low-latency interactions
-
-## Environment Details
-
-### Action
-**NotificationOptimizerAction**: Contains a single field
-- `message` (str) - The message to echo back
-
-### Observation
-**NotificationOptimizerObservation**: Contains the echo response and metadata
-- `echoed_message` (str) - The message echoed back
-- `message_length` (int) - Length of the message
-- `reward` (float) - Reward based on message length (length × 0.1)
-- `done` (bool) - Always False for echo environment
-- `metadata` (dict) - Additional info like step count
-
-### Reward
-The reward is calculated as: `message_length × 0.1`
-- "Hi" → reward: 0.2
-- "Hello, World!" → reward: 1.3
-- Empty message → reward: 0.0
-
-## Advanced Usage
-
-### Connecting to an Existing Server
-
-If you already have a Notification Optimizer environment server running, you can connect directly:
-
-```python
-from notification_optimizer import NotificationOptimizerEnv
-
-# Connect to existing server
-notification_optimizerenv = NotificationOptimizerEnv(base_url="<ENV_HTTP_URL_HERE>")
-
-# Use as normal
-result = notification_optimizerenv.reset()
-result = notification_optimizerenv.step(NotificationOptimizerAction(message="Hello!"))
-```
-
-Note: When connecting to an existing server, `notification_optimizerenv.close()` will NOT stop the server.
-
-### Using the Context Manager
-
-The client supports context manager usage for automatic connection management:
-
-```python
-from notification_optimizer import NotificationOptimizerAction, NotificationOptimizerEnv
-
-# Connect with context manager (auto-connects and closes)
-with NotificationOptimizerEnv(base_url="http://localhost:8000") as env:
-    result = env.reset()
-    print(f"Reset: {result.observation.echoed_message}")
-    # Multiple steps with low latency
-    for msg in ["Hello", "World", "!"]:
-        result = env.step(NotificationOptimizerAction(message=msg))
-        print(f"Echoed: {result.observation.echoed_message}")
-```
-
-The client uses WebSocket connections for:
-- **Lower latency**: No HTTP connection overhead per request
-- **Persistent session**: Server maintains your environment state
-- **Efficient for episodes**: Better for many sequential steps
-
-### Concurrent WebSocket Sessions
-
-The server supports multiple concurrent WebSocket connections. To enable this,
-modify `server/app.py` to use factory mode:
-
-```python
-# In server/app.py - use factory mode for concurrent sessions
-app = create_app(
-    NotificationOptimizerEnvironment,  # Pass class, not instance
-    NotificationOptimizerAction,
-    NotificationOptimizerObservation,
-    max_concurrent_envs=4,  # Allow 4 concurrent sessions
-)
-```
-
-Then multiple clients can connect simultaneously:
-
-```python
-from notification_optimizer import NotificationOptimizerAction, NotificationOptimizerEnv
-from concurrent.futures import ThreadPoolExecutor
-
-def run_episode(client_id: int):
-    with NotificationOptimizerEnv(base_url="http://localhost:8000") as env:
-        result = env.reset()
-        for i in range(10):
-            result = env.step(NotificationOptimizerAction(message=f"Client {client_id}, step {i}"))
-        return client_id, result.observation.message_length
-
-# Run 4 episodes concurrently
-with ThreadPoolExecutor(max_workers=4) as executor:
-    results = list(executor.map(run_episode, range(4)))
-```
-
-## Development & Testing
-
-### Direct Environment Testing
-
-Test the environment logic directly without starting the HTTP server:
-
+### Run Baseline Inference
 ```bash
-# From the server directory
-python3 server/notification_optimizer_environment.py
+# Local mode (no server needed)
+python inference.py
+
+# Against deployed server
+python inference.py --url https://YOUR_HF_SPACE.hf.space
 ```
 
-This verifies that:
-- Environment resets correctly
-- Step executes actions properly
-- State tracking works
-- Rewards are calculated correctly
+---
 
-### Running Locally
+## 🐍 Run an Episode (Python)
+```python
+from server.my_environment import NotificationEnvironment
+from models import NotificationAction
 
-Run the server locally for development:
+env = NotificationEnvironment()
+obs = env.reset(task="easy")
 
-```bash
-uvicorn server.app:app --reload
+while not obs.done:
+    # Smart rule: send social during day, skip at night
+    hour = obs.hour_of_day
+    fatigue = obs.global_fatigue
+    
+    if fatigue > 0.55 or hour in range(0, 6):
+        action = NotificationAction(decision="skip")
+    else:
+        action = NotificationAction(
+            decision="send",
+            notification_type="social",
+            urgency="medium" if obs.content_freshness_score > 0.7 else "low",
+            schedule_delay_mins=0
+        )
+    
+    obs = env.step(action)
+    print(f"Step {obs.step_count}: reward={obs.last_reward:.3f} "
+          f"fatigue={obs.global_fatigue:.3f} done={obs.done}")
+
+result = env.grade()
+print(f"Final Score: {result['score']}")
 ```
 
-## Project Structure
+---
 
-```
+## 🏗️ Architecture:
+┌─────────────────────────────────────────────┐
+│           FastAPI Server (port 7860)         │
+│                                             │
+│  /reset /step /state /tasks /grader         │
+│              │                              │
+│    NotificationEnvironment                  │
+│              │                              │
+│       UserSimulator                         │
+│     ┌────────┼────────┐                    │
+│     ▼        ▼        ▼                    │
+│  Persona  Fatigue  Behavior                 │
+│  Engine   Engine   Engine                   │
+└─────────────────────────────────────────────┘
+---
+
+## 📁 Project Structure:
 notification_optimizer/
-├── .dockerignore         # Docker build exclusions
-├── __init__.py            # Module exports
-├── README.md              # This file
-├── openenv.yaml           # OpenEnv manifest
-├── pyproject.toml         # Project metadata and dependencies
-├── uv.lock                # Locked dependencies (generated)
-├── client.py              # NotificationOptimizerEnv client
-├── models.py              # Action and Observation models
+├── models.py                    # Action + Observation types (22 fields)
+├── openenv.yaml                 # Environment registration (5 tasks)
+├── inference.py                 # Baseline demo script
+├── README.md                    # This file
 └── server/
-    ├── __init__.py        # Server module exports
-    ├── notification_optimizer_environment.py  # Core environment logic
-    ├── app.py             # FastAPI application (HTTP + WebSocket endpoints)
-    └── Dockerfile         # Container image definition
+├── app.py                   # FastAPI endpoints
+├── my_environment.py        # Core reset/step/grade logic
+├── simulator.py             # Episode orchestrator
+├── persona_engine.py        # 5 user personas
+├── fatigue_engine.py        # Per-type fatigue modeling
+├── behavior_engine.py       # User response simulation
+└── grader.py                # 5 task graders
+
+---
+
+## 🐳 Docker
+```bash
+docker build -t notification-optimizer \
+  -f server/Dockerfile .
+
+docker run -p 7860:7860 notification-optimizer
 ```
+
+---
+
+## 🤗 HuggingFace Space
+
+Live demo: https://huggingface.co/spaces/shanx0545/notification-optimizer
+```bash
+# Test deployed environment
+curl https://YOUR_HF_SPACE.hf.space/health
+python inference.py --url https://YOUR_HF_SPACE.hf.space
+```
+
+---
+
+## 💡 Key Insight for Judges
+
+> "The agent discovers that promotional notifications should be
+> suppressed for fatigue-sensitive users like Social Butterfly,
+> while power users benefit from frequent social updates during
+> active sessions. This mirrors exactly how Meta's real notification
+> ranking systems must balance short-term engagement against
+> long-term user retention."
+
+---
+
+## 📦 Dependencies
+
+- Python 3.11+
+- openenv-core
+- fastapi + uvicorn
+- pydantic
+- numpy
+- anthropic (LLM agent only)
+- httpx (inference script)
+
+---
+
+*Built for the Meta PyTorch OpenEnv Hackathon 2026*
+*Team: Praxis*
