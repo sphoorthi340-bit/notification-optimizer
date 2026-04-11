@@ -10,11 +10,11 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from openenv.core.env_server.interfaces import Environment
+
 from models import NotificationAction, NotificationObservation
 
 
-class NotificationEnvironment(Environment):
+class NotificationEnvironment:
     """
     The main environment class. Inherits from OpenEnv's Environment interface.
     """

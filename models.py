@@ -9,7 +9,12 @@ These MUST use Pydantic and inherit from OpenEnv's base types.
 
 from typing import List, Optional
 from pydantic import Field
-from openenv.core.env_server.types import Action, Observation
+
+class Action:
+    pass
+
+class Observation:
+    pass     
 
 
 class NotificationAction(Action):
