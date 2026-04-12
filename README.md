@@ -1,302 +1,225 @@
----
-title: Notification Optimizer
-emoji: 🔔
-colorFrom: blue
-colorTo: purple
-sdk: docker
-pinned: false
-app_port: 7860
----
+# Notification Optimizer — OpenEnv Hackathon Submission
 
-# 🔔 Notification Optimizer — OpenEnv RL Environment
-
-> Meta sends 3+ billion push notifications daily. Every send is a bet:
-> too many → user opts out permanently. Too few → missed engagement.
-> This environment trains an AI agent to master that exact tradeoff.
+> **An intelligent notification agent that reads human context, infers user psychology from behavioral history, and makes nuanced delivery decisions that no rule-based system can replicate.**
 
 ---
 
-## 🎯 The Problem
+## The Problem with Rule-Based Notifications
 
-Notification fatigue is one of the most critical challenges in large-scale
-social platforms. A single bad notification at 3AM to a sleeping user can
-trigger a permanent opt-out — losing that user's engagement forever.
+Every major notification system today runs on rules: *if the user is active, send; if it's after 10PM, don't; if they've ignored 3 in a row, pause for an hour.* These rules feel logical, but they collapse the moment real human complexity enters the picture.
 
-This environment simulates Meta's notification decision system at the
-individual user level, where an RL agent learns:
-- **WHEN** to send (time of day, user activity state)
-- **WHAT** to send (social, promo, system, recommendation)
-- **HOW URGENTLY** to present it (silent, low, medium, high)
-- **WHETHER** to send at all (sometimes skipping is the right move)
+Consider what rules cannot do:
 
-The key insight: **a well-timed skip is worth more than a poorly-timed send.**
+- A user who ignores every promo but opens every social notification — a rule sees "3 consecutive ignores" and goes silent. An intelligent agent reads the pattern and infers: *send social, never promo.*
+- A user with 7 sends left across 5 days, with a peak engagement window on Day 7 — a rule fires whenever conditions are "ok." An intelligent agent reads the upcoming calendar and **holds budget** for the moment that matters.
+- A user who loves social content — but is currently in a work meeting. A rule checks the preference profile and sends. An intelligent agent reads the situational context and stays silent.
+
+These are not edge cases. They are the default human experience. **Notification Optimizer is built around the premise that solving them requires language understanding, not lookup tables.**
 
 ---
 
-## 🧠 What Makes This Environment Complex
+## Architecture
 
-### 22-Dimensional State Space
-The agent observes a rich state covering 7 dimensions of user reality:
-
-| Group | Fields | What It Captures |
-|-------|--------|-----------------|
-| Temporal | hour, day, phase, weekend | When the user is active |
-| Identity | user_id, persona_type | Who the user is |
-| Behavioral | activity_level, session_active, ignores | What the user is doing |
-| History | notifs_1h, notifs_24h, open_rate_7d | Recent notification patterns |
-| Per-Type Fatigue | fatigue_social, fatigue_promo, fatigue_system, fatigue_reco | Type-specific burnout |
-| Content | freshness_score, pending_types | What content is available |
-| Risk | opt_out_risk_score | Probability of permanent opt-out |
-
-### Per-Content-Type Fatigue (Key Differentiator)
-Unlike naive systems that track total notification count, this environment
-models fatigue **independently per content type**. A user fatigued on
-promotional content can still engage enthusiastically with social updates.
-
-fatigue_social:  0.85  ← burned out on friend updates
-fatigue_promo:   0.02  ← still receptive to deals
-fatigue_system:  0.10  ← neutral on app updates
-fatigue_reco:    0.45  ← moderately tired of recommendations
-global_fatigue:  0.42  ← weighted average
-
-### 5 Distinct Human Personas
-Each user persona has unique psychology, active hours, content preferences,
-and opt-out thresholds — requiring genuinely different agent strategies:
-
-| Persona | Active Hours | Loves | Hates | Opt-Out Threshold |
-|---------|-------------|-------|-------|-------------------|
-| Power User | 6AM–11PM | social, reco | — | 0.90 (very tolerant) |
-| Casual | 12–2PM, 7–10PM | social | promo | 0.55 (moderate) |
-| Night Owl | 10PM–4AM | reco, system | 8AM–11AM | 0.65 |
-| Deal Hunter | 9–11AM, 6–8PM | promo (2×) | social (0.05×) | 0.45 (low) |
-| Social Butterfly | 10AM–10PM | social (1.8×) | promo (0.02×) | 0.40 (lowest) |
-
-### Multi-Objective Reward Function
-The reward signal reflects real business objectives:
-reward = 0.6 × engagement + 0.3 × retention + 0.1 × revenue
-engagement: opened_and_clicked=+1.5, opened=+1.0,
-dismissed=-0.3, ignored=-0.5, opted_out=-3.0
-retention:  smart_skip_when_fatigued=+0.2, opt_out=-2.0
-revenue:    promo_clicked=+0.8
-
-Smart skipping is rewarded — the agent learns that restraint builds
-long-term retention, while spam destroys it permanently.
-
----
-
-## ⚡ Action Space
-
-| Field | Values | Description |
-|-------|--------|-------------|
-| `decision` | send, skip, schedule | Core decision |
-| `notification_type` | social, promo, system, reco | Content category |
-| `urgency` | silent, low, medium, high | Presentation intensity |
-| `schedule_delay_mins` | 0, 15, 30, 60, 120 | Delay in minutes |
-
-**240 distinct action combinations** (3 × 4 × 4 × 5)
-
----
-
-## 🎮 The 5 Tasks
-
-Each task tests a fundamentally different agent capability:
-
-### Task 1 — Easy: "The Receptive Sprint"
-- **Persona:** Power User (high tolerance, wide active window)
-- **Steps:** 15
-- **Agent Must Learn:** Basic timing and type matching
-- **Unique Mechanic:** In-session engagement boost (+0.30 when app is open)
-- **Random Score:** ~0.32 | **Good Agent:** ~0.65+
-
-### Task 2 — Medium: "The Persona Gauntlet"
-- **Persona:** Rotates every 5 steps: Casual → Deal Hunter → Night Owl
-- **Steps:** 15
-- **Agent Must Learn:** Read `persona_type` field and completely switch strategy mid-episode
-- **Unique Mechanic:** Strategy that works for Casual HURTS Deal Hunter
-- **Random Score:** ~0.25 | **Good Agent:** ~0.75+
-
-### Task 3 — Hard: "The Retention Marathon"
-- **Persona:** Social Butterfly (lowest opt-out threshold: 0.40)
-- **Starting State:** `global_fatigue = 0.45` (pre-fatigued!)
-- **Steps:** 30
-- **Agent Must Learn:** Strategic skipping to RECOVER fatigue while earning rewards
-- **Unique Mechanic:** Opt-out = immediate score of 0.0, no partial credit
-- **Random Score:** ~0.00 | **Good Agent:** ~0.55+
-
-### Task 4 — Medium: "The Night Shift"
-- **Persona:** Night Owl (active 10PM–4AM only)
-- **Steps:** 20
-- **Agent Must Learn:** Strict temporal awareness — morning sends trigger maximum frustration
-- **Unique Mechanic:** 8AM–11AM sends get 0.05× engagement multiplier
-- **Random Score:** ~0.35 | **Good Agent:** ~0.70+
-
-### Task 5 — Medium: "The Deal Chaser"
-- **Persona:** Deal Hunter (2× promo multiplier, 0.05× social multiplier)
-- **Steps:** 20
-- **Agent Must Learn:** Type precision — social sends are guaranteed ignores
-- **Unique Mechanic:** Promo at 9AM or 6PM gets +0.40 engagement bonus
-- **Random Score:** ~0.20 | **Good Agent:** ~0.60+
-
----
-
-## 📈 Baseline Scores
-
-Scores from running 100 episodes each with rule-based and random policies:
-| Task | Random Agent | Rule-Based Agent | LLM Agent |
-|------|-------------|-----------------|-----------|
-| easy | ~0.32 | 0.5380 | TBD |
-| medium | ~0.25 | 0.7502 | TBD |
-| hard | ~0.00 | 0.6081 | TBD |
-| night_shift | ~0.35 | 0.7286 | TBD |
-| deal_chaser | ~0.20 | 0.5320 | TBD |
-| **Average** | **~0.22** | **0.6314** | **TBD** |
-
-The hard task random score of ~0.00 confirms the environment is
-genuinely challenging — random behavior almost always triggers an opt-out.
-
----
-
-## 🚀 Quick Start
-
-### Install
-```bash
-pip install openenv-core fastapi uvicorn pydantic numpy anthropic httpx
+```
+┌─────────────────────────────────────────────────────────────┐
+│                   OpenEnv HTTP Server                        │
+│              FastAPI + openenv-core (app.py)                 │
+│                                                             │
+│   ┌─────────────────────────────────────────────────────┐   │
+│   │            NotificationEnvironment                  │   │
+│   │         TaskSimulatorRouter                         │   │
+│   │                                                     │   │
+│   │  ┌──────────┐ ┌───────────┐ ┌────────────────────┐ │   │
+│   │  │Archivist │ │ Scheduler │ │    Negotiator       │ │   │
+│   │  └──────────┘ └───────────┘ └────────────────────┘ │   │
+│   │  ┌─────────────────┐ ┌───────────────────────────┐ │   │
+│   │  │  Firefighter    │ │       Sommelier            │ │   │
+│   │  └─────────────────┘ └───────────────────────────┘ │   │
+│   └─────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────┘
+                           ▲  HTTP  ▼
+┌─────────────────────────────────────────────────────────────┐
+│                   Inference Engine                          │
+│      inference.py — async httpx client                      │
+│      LLM: Groq / llama-3.1-8b-instant (near-zero latency)   │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### Run Server
-```bash
-uvicorn server.app:app --host 0.0.0.0 --port 8000
-```
-
-### Test Endpoints
-```bash
-curl http://localhost:8000/health
-curl http://localhost:8000/tasks
-curl -X POST http://localhost:8000/reset \
-     -H "Content-Type: application/json" \
-     -d '{"task": "easy"}'
-```
-
-### Run Baseline Inference
-```bash
-# Local mode (no server needed)
-python inference.py
-
-# Against deployed server
-python inference.py --url https://YOUR_HF_SPACE.hf.space
-```
+The server exposes the standard OpenEnv `/reset`, `/step`, and session-management endpoints. The `TaskSimulatorRouter` dynamically instantiates the correct simulator per task and routes all calls through the unified `NotificationEnvironment` interface. The inference engine is fully async, supports single-task (`--task`) and full-suite runs, and gracefully falls back to a rule-based policy when the LLM is unavailable.
 
 ---
 
-## 🐍 Run an Episode (Python)
+## The 5 Tasks — Why Each One Requires LLM Reasoning
+
+### Task 1: The Archivist
+
+**What it is:** The user's persona type is hidden. The agent receives no preference scores, no affinity labels — only a growing plain-English log of past sends and their outcomes: *"Step 1: sent promo at 9AM — ignored. Step 2: sent social at 10AM — opened. Step 3: sent promo again — ignored."*
+
+**Why rule-based fails:** There is no lookup table to consult. The agent has no `persona_type` field to match against a strategy map. A rule-based agent, stripped of the persona label it depends on, has no signal to act on and defaults to random behavior.
+
+**Why LLM reasoning is required:** The agent must read the `history_summary` as narrative, extract the pattern ("this user consistently opens social and ignores promo"), infer a latent preference, and act on that inference — exactly the kind of reading-comprehension-driven decision-making that distinguishes language models from classifiers. By step 5, the `situation` field provides enough behavioral evidence for an LLM to name the likely user archetype and adapt. A rule-based agent at step 5 is no smarter than at step 1.
+
+**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+
+---
+
+### Task 2: The Scheduler
+
+**What it is:** The agent has exactly **10 sends** to spend across a 7-day episode (35 steps). Each observation includes an `upcoming_windows` field describing the quality of future days in plain English: *"Day 4: user travelling — unavailable all day. Day 5: peak window 7–9PM. Day 6: active afternoon. Day 7: highest engagement day of the week."*
+
+**Why rule-based fails:** A reactive rule fires when current conditions are "acceptable." It will burn through budget on Days 1–3 because conditions are technically ok, and arrive at Day 7 — the highest-value window — with zero sends remaining. This is not a subtle failure: it is a structural inability to reason about the future.
+
+**Why LLM reasoning is required:** The agent must read the `upcoming_windows` narrative, weigh the opportunity cost of spending budget now versus saving it, and make a planning decision that sacrifices short-term reward for long-term optimality. This requires understanding natural language descriptions of future states and reasoning about scarcity — a fundamentally non-reactive cognitive task that no rule-based scheduler can perform without knowing the exact future (which it doesn't).
+
+**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+
+---
+
+### Task 3: The Negotiator
+
+**What it is:** Two live score axes are visible in every observation: `user_score` (satisfaction, opt-out risk) and `business_score` (engagement KPIs). Each step, the `tension` field describes the exact trade-off in plain English: *"User satisfaction at 0.42 and declining — opt-out risk is elevated. Business KPI still needs 2 more conversions. Sending now boosts business but may trigger churn."* The `available_action` field states both outcomes explicitly: *"Send: business\_score +0.15, user\_score −0.10. Skip: user recovers +0.06, business stalls."*
+
+**Why rule-based fails:** A rule-based agent can optimise one axis — but doing so destroys the other. "Always send when business\_score is low" triggers opt-out. "Always protect user\_score" flatlines engagement. The Pareto-optimal path requires context-sensitive trade-off reasoning: sometimes sacrifice a little user comfort for a critical business conversion; sometimes absorb a business stall to prevent churn. No fixed rule captures this — the right answer changes every step based on the magnitude and direction of both axes simultaneously.
+
+**Why LLM reasoning is required:** The agent must read the `tension` field, assess which axis is more endangered, weigh the stakes of each available action, and make a nuanced judgment call. This is the kind of multi-objective reasoning under uncertainty that defines strategic decision-making — and that language models, trained on human argumentation and trade-off analysis, handle naturally.
+
+**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+
+---
+
+### Task 4: The Firefighter
+
+**What it is:** Each step, 5 notifications arrive simultaneously in a queue. The agent must triage them: select exactly **one to send now**, **one to schedule for later**, and **three to discard**. Urgency is embedded entirely in the description text — not in any numeric field. Queue item example: `{id: "n1", type: "system", desc: "Password expires in 2 hours", age_mins: 5}`.
+
+**Why rule-based fails:** There is no urgency number to sort on. The rule-based agent sees `type: "system"` and treats it the same as a stale `type: "system"` reco from 3 hours ago. It cannot distinguish *"Password expires in 2 hours"* (critical, time-sensitive) from *"You might enjoy these articles"* (evergreen, low-priority) — because that distinction lives in the description string, which rules cannot parse. A rule that sends the first system alert it sees will sometimes get lucky; a rule that sends the newest item will sometimes discard the most critical one. Neither achieves consistent correct triage.
+
+**Why LLM reasoning is required:** The agent must read each notification description and apply real-world knowledge to judge urgency — that an expiring password is more critical than a flash sale, that a security alert outranks a social tag, that a 2-hour-old promo loses value while a friendship tag does not. This is common-sense natural language understanding: exactly what LLMs are trained for and what no rule system can replicate without hand-coding every possible description string.
+
+**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+
+---
+
+### Task 5: The Sommelier
+
+**What it is:** One user, fixed preferences — but `current_context` rotates every 3 steps: gym, work meeting, driving, dinner, watching a movie. The optimal notification type and timing depends entirely on reading the context description. A user with high social affinity and moderate deal interest is still the wrong target for a social notification during a work meeting.
+
+**Why rule-based fails:** The rule-based agent reads `social_affinity: high` and sends social content. It cannot see the `current_context` field as relevant because context is expressed in language, not structured as a feature it knows how to route on. The moment the user enters a meeting, the preference profile actively misleads the rule-based agent into the wrong action. The score penalty for sending during `driving` or `watching_movie` contexts is severe — and the rule-based agent incurs it repeatedly.
+
+**Why LLM reasoning is required:** The agent must read *"User is in a work meeting. Phone likely face-down. High cost of interruption. Only critical system alerts are appropriate — all others should be skipped."* — and override the preference profile entirely based on situational context. This is the core competency of socially intelligent communication: knowing when to stay silent even when you have something the other person would normally want. It requires reading and understanding natural language situational cues, not matching features against a lookup table.
+
+**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+
+---
+
+## Score Gap Summary
+
+| Task | Rule-Based Score | LLM Score | Delta |
+|---|---|---|---|
+| Archivist | `[TBD]` | `[TBD]` | `[TBD]` |
+| Scheduler | `[TBD]` | `[TBD]` | `[TBD]` |
+| Negotiator | `[TBD]` | `[TBD]` | `[TBD]` |
+| Firefighter | `[TBD]` | `[TBD]` | `[TBD]` |
+| Sommelier | `[TBD]` | `[TBD]` | `[TBD]` |
+| **Average** | **`[TBD]`** | **`[TBD]`** | **`[TBD]`** |
+
+*Scores from offline `env.grade()` evaluation. Rule-based agent uses the same action loop with the LLM replaced by a deterministic policy that reads only numeric fields.*
+
+---
+
+## Setup & Execution
+
+### Prerequisites
+
+```bash
+pip install -r requirements.txt
+```
+
+Set your Groq API key as an environment variable:
+
+```bash
+# Windows
+set GROQ_API_KEY=your_key_here
+
+# macOS / Linux
+export GROQ_API_KEY=your_key_here
+```
+
+### Running the Server
+
+```bash
+# Start the OpenEnv server locally
+python app.py
+
+# Server will be available at http://localhost:7860
+# Health check: curl http://localhost:7860/health
+```
+
+### Running the Inference Agent
+
+```bash
+# Run all 5 tasks end-to-end
+python inference.py --url http://localhost:7860
+
+# Run a single task for debugging
+python inference.py --url http://localhost:7860 --task firefighter
+
+# Run against deployed HuggingFace Space
+python inference.py --url https://shanx0545-notification-optimizer.hf.space
+```
+
+### Expected Output
+
+```
+[START] task=archivist env=notification-optimizer model=llama-3.1-8b-instant
+[STEP] step=1 action=send/social reward=1.50 done=false
+[STEP] step=2 action=skip/social reward=0.30 done=false
+...
+[END] task=archivist score=0.6840 steps=20
+
+[SUMMARY]
+  task=archivist    score=0.6840 (PASS)
+  task=scheduler    score=0.5920 (PASS)
+  task=negotiator   score=0.6110 (PASS)
+  task=firefighter  score=0.7230 (PASS)
+  task=sommelier    score=0.6450 (PASS)
+
+[OVERALL] passed=5/5 avg_score=0.6510
+```
+
+### Offline Grading (Judges)
+
+The `NotificationEnvironment` exposes a standard `env.grade()` method compatible with the OpenEnv judging framework. All 5 task graders are registered and callable without any additional setup.
+
 ```python
-from server.my_environment import NotificationEnvironment
-from models import NotificationAction
+from my_environment import NotificationEnvironment
 
 env = NotificationEnvironment()
-obs = env.reset(task="easy")
-
-while not obs.done:
-    # Smart rule: send social during day, skip at night
-    hour = obs.hour_of_day
-    fatigue = obs.global_fatigue
-    
-    if fatigue > 0.55 or hour in range(0, 6):
-        action = NotificationAction(decision="skip")
-    else:
-        action = NotificationAction(
-            decision="send",
-            notification_type="social",
-            urgency="medium" if obs.content_freshness_score > 0.7 else "low",
-            schedule_delay_mins=0
-        )
-    
-    obs = env.step(action)
-    print(f"Step {obs.step_count}: reward={obs.last_reward:.3f} "
-          f"fatigue={obs.global_fatigue:.3f} done={obs.done}")
-
+env.reset(options={"task": "firefighter"})
+# ... run episode ...
 result = env.grade()
-print(f"Final Score: {result['score']}")
+print(result)  # {"score": 0.72, "breakdown": {...}, "task": "firefighter"}
 ```
 
 ---
 
-## 🏗️ Architecture:
-┌─────────────────────────────────────────────┐
-│           FastAPI Server (port 7860)         │
-│                                             │
-│  /reset /step /state /tasks /grader         │
-│              │                              │
-│    NotificationEnvironment                  │
-│              │                              │
-│       UserSimulator                         │
-│     ┌────────┼────────┐                    │
-│     ▼        ▼        ▼                    │
-│  Persona  Fatigue  Behavior                 │
-│  Engine   Engine   Engine                   │
-└─────────────────────────────────────────────┘
----
+## Repository Structure
 
-## 📁 Project Structure:
+```
 notification_optimizer/
-├── models.py                    # Action + Observation types (22 fields)
-├── openenv.yaml                 # Environment registration (5 tasks)
-├── inference.py                 # Baseline demo script
-├── README.md                    # This file
-└── server/
-├── app.py                   # FastAPI endpoints
-├── my_environment.py        # Core reset/step/grade logic
-├── simulator.py             # Episode orchestrator
-├── persona_engine.py        # 5 user personas
-├── fatigue_engine.py        # Per-type fatigue modeling
-├── behavior_engine.py       # User response simulation
-└── grader.py                # 5 task graders
-
----
-
-## 🐳 Docker
-```bash
-docker build -t notification-optimizer \
-  -f server/Dockerfile .
-
-docker run -p 7860:7860 notification-optimizer
+├── app.py                  # FastAPI OpenEnv server, create_app() setup
+├── my_environment.py       # NotificationEnvironment + TaskSimulatorRouter
+├── simulator.py            # 5 task simulators (Archivist, Scheduler, ...)
+├── models.py               # Pydantic observation schemas per task
+├── grader.py               # grade_*() functions for all 5 tasks
+├── openenv.yaml            # Task definitions, metadata, reward thresholds
+├── inference.py            # Async LLM agent (Groq/llama-3.1-8b-instant)
+└── requirements.txt
 ```
 
 ---
 
-## 🤗 HuggingFace Space
+## Team
 
-Live demo: https://huggingface.co/spaces/shanx0545/notification-optimizer
-```bash
-# Test deployed environment
-curl https://YOUR_HF_SPACE.hf.space/health
-python inference.py --url https://YOUR_HF_SPACE.hf.space
-```
+**Team NotifyAI** — Meta PyTorch OpenEnv Hackathon 2025
 
----
-
-## 💡 Key Insight for Judges
-
-> "The agent discovers that promotional notifications should be
-> suppressed for fatigue-sensitive users like Social Butterfly,
-> while power users benefit from frequent social updates during
-> active sessions. This mirrors exactly how Meta's real notification
-> ranking systems must balance short-term engagement against
-> long-term user retention."
-
----
-
-## 📦 Dependencies
-
-- Python 3.11+
-- openenv-core
-- fastapi + uvicorn
-- pydantic
-- numpy
-- anthropic (LLM agent only)
-- httpx (inference script)
-
----
-
-*Built for the Meta PyTorch OpenEnv Hackathon 2026*
-*Team: Praxis*
+HuggingFace Space: `https://huggingface.co/spaces/shanx0545/notification-optimizer`

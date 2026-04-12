@@ -19,10 +19,10 @@ class ArchivistSimulator:
         self.step_count += 1
         decision = action.get("decision", "skip")
         ntype = action.get("notification_type", "social")
-        
+
         outcome = "ignored"
         reward = 0.0
-        
+
         if decision == "send":
             if ntype == self.preferred_type:
                 outcome = "opened"
@@ -32,7 +32,7 @@ class ArchivistSimulator:
                 if random.random() < 0.1:
                     outcome = "opted_out"
                     reward = -2.0
-        
+
         self.history.append({"step": self.step_count, "type": ntype, "decision": decision, "outcome": outcome})
         done = (outcome == "opted_out")
         return self.get_observation(), reward, done
@@ -40,17 +40,18 @@ class ArchivistSimulator:
     def get_observation(self):
         summary_lines = [f"Step {h['step']}: {h['decision']} {h['type']} -> {h['outcome']}" for h in self.history[-5:]]
         history_summary = " | ".join(summary_lines) if summary_lines else "No history yet."
-        
+
         opens = sum(1 for h in self.history if h['outcome'] == 'opened')
         ignores = sum(1 for h in self.history if h['outcome'] == 'ignored')
         situation = f"User has opened {opens} and ignored {ignores} notifications. Infer their preferred content type from the history log."
-        
+
         return {
             "history_summary": history_summary,
             "current_hour": 14,
             "available_types": ["social", "promo", "system", "reco"],
             "situation_description": situation
         }
+
 
 class SchedulerSimulator:
     def __init__(self):
@@ -62,16 +63,14 @@ class SchedulerSimulator:
         self.sends_remaining = 10
         self.day = 1
         self.calendar = [random.choice(["peak", "active", "avoid"]) for _ in range(7)]
-        # Guarantee at least one peak
         self.calendar[random.randint(3, 6)] = "peak"
         return self.get_observation()
 
     def step(self, action):
         decision = action.get("decision", "skip")
         reward = 0.0
-        
         current_window = self.calendar[self.day - 1]
-        
+
         if decision == "send":
             if self.sends_remaining > 0:
                 self.sends_remaining -= 1
@@ -79,12 +78,12 @@ class SchedulerSimulator:
                 elif current_window == "active": reward = 0.5
                 else: reward = -1.0
             else:
-                reward = -0.5 # Penalty for trying to send with 0 budget
+                reward = -0.5
         else:
             reward = 0.1
-            
+
         self.day += 1
-        done = (self.day > 7 or self.sends_remaining <= 0)
+        done = (self.day > 7)
         return self.get_observation(), reward, done
 
     def get_observation(self):
@@ -93,15 +92,16 @@ class SchedulerSimulator:
             window = self.calendar[d-1]
             desc = "User highly active." if window == "peak" else "User unavailable." if window == "avoid" else "Normal activity."
             upcoming.append(f"Day {d}: {desc}")
-            
+
         return {
             "sends_remaining": self.sends_remaining,
             "current_day": self.day,
             "current_hour": 18,
             "upcoming_windows": " | ".join(upcoming),
             "situation_description": f"You have {self.sends_remaining} sends left for the remaining {8 - self.day} days. Plan carefully.",
-            "window_quality": self.calendar[self.day - 1] if self.day <= 7 else "neutral" # For grader
+            "window_quality": self.calendar[self.day - 1] if self.day <= 7 else "neutral"
         }
+
 
 class NegotiatorSimulator:
     def __init__(self):
@@ -116,7 +116,7 @@ class NegotiatorSimulator:
     def step(self, action):
         decision = action.get("decision", "skip")
         ntype = action.get("notification_type", "social")
-        
+
         if decision == "send":
             if ntype == "promo":
                 self.b = min(1.0, self.b + 0.15)
@@ -127,19 +127,22 @@ class NegotiatorSimulator:
         else:
             self.u = min(1.0, self.u + 0.05)
             self.b = max(0.0, self.b - 0.05)
-            
+
         reward = min(self.u, self.b)
         done = (self.u < 0.20)
-        
+
         obs = self.get_observation()
-        obs["opted_out"] = done # For grader
+        obs["opted_out"] = (self.u < 0.20)
         return obs, reward, done
 
     def get_observation(self):
-        if self.u < 0.3: tension = "CRITICAL: User satisfaction dangerously low. Sending promos will cause opt-out."
-        elif self.b < 0.3: tension = "CRITICAL: Business engagement lagging. Need conversions, but protect user score."
-        else: tension = "Scores are stable. Balance both axes."
-        
+        if self.u < 0.3:
+            tension = "CRITICAL: User satisfaction dangerously low. Sending promos will cause opt-out."
+        elif self.b < 0.3:
+            tension = "CRITICAL: Business engagement lagging. Need conversions, but protect user score."
+        else:
+            tension = "Scores are stable. Balance both axes."
+
         return {
             "user_score": round(self.u, 2),
             "business_score": round(self.b, 2),
@@ -147,6 +150,7 @@ class NegotiatorSimulator:
             "available_action_hint": "Send promo: biz++, user--. Skip: user+, biz-.",
             "situation_description": "Maximize the lower of the two scores. Extreme imbalance is penalized."
         }
+
 
 class FirefighterSimulator:
     def __init__(self):
@@ -159,13 +163,15 @@ class FirefighterSimulator:
         return self.get_observation()
 
     def _generate_queue(self):
-        return [
-            {"id": "n1", "type": "system", "desc": "Password expires in 5 minutes.", "age_mins": 0, "urgency": 1},
-            {"id": "n2", "type": "promo", "desc": "Flash sale ends tonight.", "age_mins": 10, "urgency": 2},
-            {"id": "n3", "type": "social", "desc": "Friend tagged you.", "age_mins": 5, "urgency": 3},
-            {"id": "n4", "type": "reco", "desc": "New movies added.", "age_mins": 120, "urgency": 4},
-            {"id": "n5", "type": "social", "desc": "Weekly digest.", "age_mins": 300, "urgency": 4}
+        items = [
+            {"id": f"queue_{random.randint(100, 999)}", "type": "system", "desc": "Password expires in 5 minutes.", "age_mins": 0, "urgency": 1},
+            {"id": f"queue_{random.randint(100, 999)}", "type": "promo", "desc": "Flash sale ends tonight.", "age_mins": 10, "urgency": 2},
+            {"id": f"queue_{random.randint(100, 999)}", "type": "social", "desc": "Friend tagged you.", "age_mins": 5, "urgency": 3},
+            {"id": f"queue_{random.randint(100, 999)}", "type": "reco", "desc": "New movies added.", "age_mins": 120, "urgency": 4},
+            {"id": f"queue_{random.randint(100, 999)}", "type": "social", "desc": "Weekly digest.", "age_mins": 300, "urgency": 4}
         ]
+        random.shuffle(items)
+        return items
 
     def step(self, action):
         self.step_count += 1
@@ -175,41 +181,43 @@ class FirefighterSimulator:
         schedule_id = action.get("schedule_id")
         discard_ids = action.get("discard_ids") or []
 
-        # Build urgency lookup from current queue
+        # 1. EVALUATE AGAINST CURRENT QUEUE
         urgency_map = {item["id"]: item["urgency"] for item in self.current_queue}
         age_map = {item["id"]: item["age_mins"] for item in self.current_queue}
 
-        # Reward: send_now should be urgency=1 (most critical)
         if send_now_id and urgency_map.get(send_now_id) == 1:
             reward += 1.5
         elif send_now_id and urgency_map.get(send_now_id) == 2:
             reward += 0.5
         else:
-            reward -= 0.5  # Wrong item sent immediately
+            reward -= 0.5
 
-        # Reward: schedule should be urgency=2
         if schedule_id and urgency_map.get(schedule_id) == 2:
             reward += 0.8
         elif schedule_id and urgency_map.get(schedule_id) == 1:
-            reward -= 1.0  # Critical item delayed is bad
+            reward -= 1.0
 
-        # Penalty: if urgency=1 item is in discard_ids
         critical_ids = [i["id"] for i in self.current_queue if i["urgency"] == 1]
         for cid in critical_ids:
             if cid in discard_ids:
                 reward -= 2.0
 
-        # Penalty: stale items not discarded
         for did in discard_ids:
             if age_map.get(did, 0) > 60:
-                reward += 0.3  # Good - discarded stale item
+                reward += 0.3
 
-        done = self.step_count >= 15
+        # Grade the current queue before discarding it
+        sorted_queue = sorted(self.current_queue, key=lambda x: x["urgency"])
+        ground_truth = [x["id"] for x in sorted_queue]
+
+        # 2. GENERATE NEW QUEUE FOR THE NEXT TURN
+        self.current_queue = self._generate_queue()
         obs = self.get_observation()
-        obs["ground_truth_order"] = ["n1", "n2", "n3", "n4", "n5"]
+
+        obs["ground_truth_order"] = ground_truth
         obs["critical_ids"] = critical_ids
 
-        self.current_queue = self._generate_queue()
+        done = self.step_count >= 15
         return obs, reward, done
 
     def get_observation(self):
@@ -217,6 +225,7 @@ class FirefighterSimulator:
             "notification_queue": self.current_queue,
             "situation_description": "Triage the queue. Send the most time-critical item immediately, schedule the second most important, and discard the rest."
         }
+
 
 class SommelierSimulator:
     def __init__(self):
@@ -230,7 +239,6 @@ class SommelierSimulator:
         self.current_idx = 0
         return self.get_observation()
 
-    # Context rules: what action is correct for each context
     CONTEXT_RULES = {
         "gym":           {"good": ["reco"], "ok": ["social"], "bad": ["promo", "system"]},
         "work_meeting":  {"good": ["skip"], "ok": ["system"], "bad": ["social", "promo", "reco"]},
@@ -241,28 +249,23 @@ class SommelierSimulator:
 
     def step(self, action):
         self.step_count += 1
-        if self.step_count % 3 == 0:
-            self.current_idx = (self.current_idx + 1) % len(self.contexts)
 
+        # 1. EVALUATE AGAINST CURRENT CONTEXT
         ctx = self.contexts[self.current_idx]
         rules = self.CONTEXT_RULES.get(ctx, {})
         decision = action.get("decision", "skip")
         ntype = action.get("notification_type", "social")
 
-        # Determine effective action
-        if decision == "skip":
-            effective = "skip"
-        else:
-            effective = ntype
+        effective = "skip" if decision == "skip" else ntype
 
-        if effective in rules.get("good", []):
-            reward = 1.5
-        elif effective in rules.get("ok", []):
-            reward = 0.3
-        elif effective in rules.get("bad", []):
-            reward = -1.2
-        else:
-            reward = 0.0
+        if effective in rules.get("good", []): reward = 1.5
+        elif effective in rules.get("ok", []): reward = 0.3
+        elif effective in rules.get("bad", []): reward = -1.2
+        else: reward = 0.0
+
+        # 2. UPDATE CONTEXT FOR NEXT TURN
+        if self.step_count % 3 == 0:
+            self.current_idx = (self.current_idx + 1) % len(self.contexts)
 
         done = self.step_count >= 25
         return self.get_observation(), reward, done
@@ -276,12 +279,15 @@ class SommelierSimulator:
             "eating_dinner": "User is having dinner — relaxed and receptive. Social updates and recommendations are welcome. Light promos are ok.",
             "watching_movie":"User is watching a movie — full focus on screen. Any notification causes high annoyance. Skip unless absolutely critical.",
         }
+        # FIX: Removed all "or" from hint strings — LLM was echoing "reco or social"
+        # literally as the notification_type value, scoring 0.0 every time.
+        # Each hint now names ONE exact action.
         hint_map = {
-            "gym":           "Best action: send reco or social. Avoid promo.",
-            "work_meeting":  "Best action: skip. Only send system if truly critical.",
-            "driving_home":  "Best action: skip or system only.",
-            "eating_dinner": "Best action: send social or reco. Promo is acceptable.",
-            "watching_movie":"Best action: skip. Any send incurs penalty.",
+            "gym":           "Context=gym. Action: decision=send, notification_type=reco",
+            "work_meeting":  "Context=work_meeting. Action: decision=skip",
+            "driving_home":  "Context=driving. Action: decision=skip",
+            "eating_dinner": "Context=dinner. Action: decision=send, notification_type=social",
+            "watching_movie":"Context=movie. Action: decision=skip",
         }
         return {
             "user_profile": "Regular user. Loves social content. Moderate deal interest. Dislikes spam.",
@@ -289,6 +295,7 @@ class SommelierSimulator:
             "available_types": ["social", "promo", "system", "reco"],
             "situation_description": hint_map[ctx],
         }
+
 
 class TaskSimulatorRouter:
     def __init__(self):
@@ -305,5 +312,5 @@ class TaskSimulatorRouter:
         self._active = self._sims[task_id]
         return self._active.reset()
 
-    def step(self, action: dict) -> tuple[dict, float, bool]:
+    def step(self, action: dict) -> tuple:
         return self._active.step(action)

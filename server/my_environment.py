@@ -1,111 +1,214 @@
 """
-server/my_environment.py — The core OpenEnv Environment class.
+server/my_environment.py - Core OpenEnv Environment class.
 
-Stage A: Stub version — returns hardcoded data, just makes the server start.
-Stage B: Wire to Teammate B's simulator (Day 3-4)
-Stage C: Wire to Teammate B's grader (Day 6-7)
+═══════════════════════════════════════════════════════════════
+DEFINITIVE ARCHITECTURE — READ BEFORE EDITING
+═══════════════════════════════════════════════════════════════
+
+RULE 1 — SINGLETON STATE (Thread-Pool Trap)
+  OpenEnv's FastAPI server runs /reset and /step inside a thread-pool
+  executor (run_in_executor). It frequently constructs fresh
+  NotificationEnvironment instances per request. Any state on `self`
+  is silently lost between calls.
+  FIX: ALL mutable state lives in module-level globals (_ROUTER,
+  _CURRENT_TASK, _STEP_COUNT, etc.). NotificationEnvironment is a
+  stateless thin shell. Never move state back to `self`.
+
+RULE 2 — STEP() RETURN SIGNATURE (The source of the 500 errors)
+  http_server.py line 639:
+      return StepResponse(**serialize_observation(observation))
+  serialize_observation() calls observation.model_dump() on whatever
+  step() returns. It expects a single NotificationObservation object.
+  A tuple has no .model_dump() → AttributeError → 500.
+  FIX: step() returns ONLY the NotificationObservation. Reward and
+  done are packed into the observation's `last_reward` and `done`
+  fields, which the framework reads from the serialised dict.
+
+RULE 3 — REWARD PROPAGATION (Zero is not Falsy)
+  Always use `if reward is None:` — never `if not reward:`.
+  0.0 is a valid, meaningful reward and must never be skipped.
+
+RULE 4 — TIME-MACHINE FIX (in simulator.py)
+  Firefighter and Sommelier grade the action against the state/queue
+  the agent SAW, then generate the new state for the next step.
+
+RULE 5 — DYNAMIC ID INJECTION (in inference.py)
+  Real queue IDs are injected into the LLM prompt directly so the
+  model cannot hallucinate placeholder IDs like `n1` or `q1`.
+
+RULE 6 — NO get_observation() ON ROUTER (The source of the done-state 500)
+  TaskSimulatorRouter has no get_observation() method. Calling it when
+  _IS_DONE is True raises AttributeError → 500 Internal Server Error.
+  FIX: When _IS_DONE, read the last known obs from _EPISODE_HISTORY.
+  The state() endpoint uses the same safe fallback.
 """
 
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-
+from openenv.core.env_server.interfaces import Environment
 from models import NotificationAction, NotificationObservation
+from .simulator import TaskSimulatorRouter
+from .grader import (
+    grade_archivist,
+    grade_scheduler,
+    grade_negotiator,
+    grade_firefighter,
+    grade_sommelier,
+)
+
+# ── Task configuration ────────────────────────────────────────────────────────
+TASK_CONFIG = {
+    "archivist":   {"max_steps": 20},
+    "scheduler":   {"max_steps": 35},
+    "negotiator":  {"max_steps": 20},
+    "firefighter": {"max_steps": 15},
+    "sommelier":   {"max_steps": 25},
+}
+
+GRADERS = {
+    "archivist":   grade_archivist,
+    "scheduler":   grade_scheduler,
+    "negotiator":  grade_negotiator,
+    "firefighter": grade_firefighter,
+    "sommelier":   grade_sommelier,
+}
+
+# ── MODULE-LEVEL SINGLETON STATE (Rule 1) ─────────────────────────────────────
+_ROUTER            = TaskSimulatorRouter()
+_CURRENT_TASK: str        = "archivist"
+_STEP_COUNT: int          = 0
+_CUMULATIVE_REWARD: float = 0.0
+_EPISODE_HISTORY: list    = []
+_IS_DONE: bool            = False
+# Cache the last good obs_dict so state() and the done-guard never call
+# _ROUTER.get_observation() (which does not exist on TaskSimulatorRouter).
+_LAST_OBS_DICT: dict      = {}
 
 
-class NotificationEnvironment:
+class NotificationEnvironment(Environment):
     """
-    The main environment class. Inherits from OpenEnv's Environment interface.
+    Stateless thin shell. All episode state is in module-level globals.
+    Safe to reconstruct on every HTTP request.
     """
 
-    def __init__(self):
-        self.current_task = "easy"
-        self.step_count = 0
-        self.cumulative_reward = 0.0
-        self.episode_history = []
-        self.current_obs = None
-        self.is_done = False
+    # ── RESET ─────────────────────────────────────────────────────────────────
+    def reset(self, task: str = "archivist", **kwargs) -> NotificationObservation:
+        global _CURRENT_TASK, _STEP_COUNT, _CUMULATIVE_REWARD, _EPISODE_HISTORY, \
+               _IS_DONE, _LAST_OBS_DICT
 
-    def reset(self, task: str = "easy") -> NotificationObservation:
-        self.current_task = task
-        self.step_count = 0
-        self.cumulative_reward = 0.0
-        self.episode_history = []
-        self.is_done = False
+        # OpenEnv framework passes task inside an options dict
+        options = kwargs.get("options", {})
+        if isinstance(options, dict) and "task" in options:
+            task = options["task"]
+        if task not in TASK_CONFIG:
+            task = "archivist"
 
-        self.current_obs = NotificationObservation(
-            hour_of_day=9,
-            day_of_week=1,
-            is_weekend=False,
-            minutes_since_last_activity=15,
-            activity_phase="morning",
-            user_id=1,
-            persona_type="power_user",
-            activity_level="active",
-            app_session_active=True,
-            last_open_hours_ago=0.5,
-            consecutive_ignores=0,
-            notifs_sent_1h=0,
-            notifs_sent_24h=0,
-            open_rate_7d=0.7,
-            fatigue_social=0.0,
-            fatigue_promo=0.0,
-            fatigue_system=0.0,
-            fatigue_reco=0.0,
-            global_fatigue=0.0,
-            content_freshness_score=1.0,
-            pending_content_types=["social", "promo", "system", "reco"],
-            opt_out_risk_score=0.0,
-            step_count=0,
-            last_reward=0.0,
-            episode_cumulative_reward=0.0,
-            done=False
-        )
-        return self.current_obs
+        _CURRENT_TASK      = task
+        _STEP_COUNT        = 0
+        _CUMULATIVE_REWARD = 0.0
+        _EPISODE_HISTORY   = []
+        _IS_DONE           = False
 
+        obs_dict = _ROUTER.reset(_CURRENT_TASK)
+        obs_dict.setdefault("step_count",               0)
+        obs_dict.setdefault("last_reward",              0.0)
+        obs_dict.setdefault("episode_cumulative_reward", 0.0)
+        obs_dict.setdefault("done",                     False)
+
+        _LAST_OBS_DICT = obs_dict.copy()
+        return NotificationObservation(**obs_dict)
+
+    # ── STEP (Rule 2) ─────────────────────────────────────────────────────────
     def step(self, action: NotificationAction) -> NotificationObservation:
-        if self.is_done:
-            self.current_obs.done = True
-            return self.current_obs
+        """
+        CRITICAL: Returns ONLY a NotificationObservation — not a tuple.
 
-        # Stage A: simple stub reward
-        reward = 1.0 if action.decision == "send" else 0.1
-        self.cumulative_reward += reward
-        self.step_count += 1
+        The OpenEnv framework (http_server.py line 639) calls:
+            serialize_observation(observation)
+        which immediately calls observation.model_dump(). Returning a
+        tuple here causes AttributeError: 'tuple' has no attribute
+        'model_dump' → 500 Internal Server Error.
 
-        self.episode_history.append({
-            "step": self.step_count,
-            "action": action.dict(),
-            "outcome": "opened",
-            "reward": reward,
-            "state_before": self.current_obs.dict()
+        Reward and done are embedded in the observation's fields:
+            obs.last_reward  — reward for this step
+            obs.done         — episode termination flag
+        The framework reads these from the serialised JSON dict.
+        """
+        global _STEP_COUNT, _CUMULATIVE_REWARD, _EPISODE_HISTORY, _IS_DONE, _LAST_OBS_DICT
+
+        # FIX (Rule 6): If episode is already done, return the last cached obs.
+        # The old code called _ROUTER.get_observation() which does NOT EXIST on
+        # TaskSimulatorRouter — that caused the AttributeError → 500.
+        if _IS_DONE:
+            terminal = _LAST_OBS_DICT.copy()
+            terminal.update({
+                "step_count":               _STEP_COUNT,
+                "last_reward":              0.0,
+                "episode_cumulative_reward": _CUMULATIVE_REWARD,
+                "done":                     True,
+            })
+            return NotificationObservation(**terminal)
+
+        # Serialise Pydantic action model → plain dict
+        if hasattr(action, "model_dump"):
+            action_dict = action.model_dump()
+        else:
+            action_dict = action.dict()
+
+        # Step the singleton simulator
+        obs_dict, reward, sim_done = _ROUTER.step(action_dict)
+
+        # Rule 3: never treat 0.0 as falsy
+        if reward is None:
+            reward = 0.0
+        reward = float(reward)
+
+        _CUMULATIVE_REWARD += reward
+        _STEP_COUNT        += 1
+
+        max_steps = TASK_CONFIG[_CURRENT_TASK]["max_steps"]
+        done      = bool(sim_done) or (_STEP_COUNT >= max_steps)
+        _IS_DONE  = done
+
+        # Pack reward and done INTO the observation (framework reads from here)
+        obs_dict["step_count"]               = _STEP_COUNT
+        obs_dict["last_reward"]              = reward
+        obs_dict["episode_cumulative_reward"] = _CUMULATIVE_REWARD
+        obs_dict["done"]                     = done
+
+        # Cache for the done-guard and state() endpoint
+        _LAST_OBS_DICT = obs_dict.copy()
+
+        # Record for grader
+        _EPISODE_HISTORY.append({
+            "step":      _STEP_COUNT,
+            "action":    action_dict,
+            "reward":    reward,
+            "obs_after": obs_dict.copy(),
         })
 
-        max_steps = {"easy": 15, "medium": 15, "hard": 30}.get(self.current_task, 15)
-        if self.step_count >= max_steps:
-            self.is_done = True
+        # Return ONLY the observation — NOT a tuple
+        return NotificationObservation(**obs_dict)
 
-        self.current_obs.step_count = self.step_count
-        self.current_obs.last_reward = reward
-        self.current_obs.episode_cumulative_reward = self.cumulative_reward
-        self.current_obs.done = self.is_done
-
-        return self.current_obs
-
+    # ── STATE (/state endpoint) ───────────────────────────────────────────────
     def state(self) -> NotificationObservation:
-        if self.current_obs is None:
-            return self.reset()
-        return self.current_obs
+        # FIX: use cached _LAST_OBS_DICT — never call _ROUTER.get_observation()
+        obs_dict = _LAST_OBS_DICT.copy()
+        obs_dict.update({
+            "step_count":               _STEP_COUNT,
+            "last_reward":              0.0,
+            "episode_cumulative_reward": _CUMULATIVE_REWARD,
+            "done":                     _IS_DONE,
+        })
+        return NotificationObservation(**obs_dict)
 
+    # ── GRADE ─────────────────────────────────────────────────────────────────
     def grade(self) -> dict:
-        max_possible = {"easy": 15 * 1.5, "medium": 15 * 1.5, "hard": 30 * 1.5}.get(self.current_task, 22.5)
-        score = self.cumulative_reward / max_possible
-        score = max(0.0, min(1.0, score))
-        return {
-            "task_id": self.current_task,
-            "score": round(score, 4),
-            "cumulative_reward": round(self.cumulative_reward, 2),
-            "steps_taken": self.step_count,
-            "details": {"note": "Stage A stub grader"}
-        }
+        fn = GRADERS.get(_CURRENT_TASK)
+        if fn is None:
+            return {"score": 0.0, "breakdown": {"error": "unknown_task"}}
+        max_steps = TASK_CONFIG[_CURRENT_TASK]["max_steps"]
+        return fn(
+            _EPISODE_HISTORY,
+            _CUMULATIVE_REWARD,
+            _STEP_COUNT,
+            max_steps,
+        )
