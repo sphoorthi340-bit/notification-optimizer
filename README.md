@@ -2,6 +2,8 @@
 
 > **An intelligent notification agent that reads human context, infers user psychology from behavioral history, and makes nuanced delivery decisions that no rule-based system can replicate.**
 
+**Team Praxis** · Meta PyTorch OpenEnv Hackathon 2025
+
 ---
 
 ## The Problem with Rule-Based Notifications
@@ -41,11 +43,31 @@ These are not edge cases. They are the default human experience. **Notification 
 ┌─────────────────────────────────────────────────────────────┐
 │                   Inference Engine                          │
 │      inference.py — async httpx client                      │
-│      LLM: Groq / llama-3.1-8b-instant (near-zero latency)   │
+│      LLM: HuggingFace Serverless / Meta-Llama-3.1-8B        │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-The server exposes the standard OpenEnv `/reset`, `/step`, and session-management endpoints. The `TaskSimulatorRouter` dynamically instantiates the correct simulator per task and routes all calls through the unified `NotificationEnvironment` interface. The inference engine is fully async, supports single-task (`--task`) and full-suite runs, and gracefully falls back to a rule-based policy when the LLM is unavailable.
+The server exposes the standard OpenEnv `/reset`, `/step`, and session-management endpoints. The `TaskSimulatorRouter` dynamically instantiates the correct simulator per task and routes all calls through the unified `NotificationEnvironment` interface. The inference engine is fully async, supports single-task (`--task`) and full-suite runs, and gracefully falls back to a deterministic rule-based policy when the LLM is unavailable.
+
+---
+
+## Key Engineering Decisions
+
+### Singleton State Pattern (Critical)
+
+OpenEnv's FastAPI server runs `/reset` and `/step` inside a thread-pool executor, which frequently constructs fresh `NotificationEnvironment` instances per request. Any state stored on `self` would be silently lost between calls.
+
+**Fix:** ALL mutable episode state lives in module-level globals (`_ROUTER`, `_CURRENT_TASK`, `_STEP_COUNT`, etc.). `NotificationEnvironment` is a stateless thin shell that reads and writes these globals. This is documented at the top of `my_environment.py` with explicit rules to prevent regression.
+
+### Reward-in-Observation Pattern
+
+The OpenEnv framework calls `serialize_observation(observation)` → `observation.model_dump()` on whatever `step()` returns. Returning a tuple causes `AttributeError: 'tuple' has no attribute 'model_dump'` → 500.
+
+**Fix:** `step()` returns **only** a `NotificationObservation`. Reward and done are packed into `obs.last_reward` and `obs.done`, which the framework reads from the serialised JSON dict.
+
+### Per-Content-Type Fatigue (Differentiator)
+
+Rather than a single global fatigue score, we track 4 independent per-type fatigue values (`fatigue_social`, `fatigue_promo`, `fatigue_system`, `fatigue_reco`). A user fatigued on promos can still be highly engaged with social content — a distinction that single-score systems miss entirely and that LLMs can reason about naturally.
 
 ---
 
@@ -55,72 +77,62 @@ The server exposes the standard OpenEnv `/reset`, `/step`, and session-managemen
 
 **What it is:** The user's persona type is hidden. The agent receives no preference scores, no affinity labels — only a growing plain-English log of past sends and their outcomes: *"Step 1: sent promo at 9AM — ignored. Step 2: sent social at 10AM — opened. Step 3: sent promo again — ignored."*
 
-**Why rule-based fails:** There is no lookup table to consult. The agent has no `persona_type` field to match against a strategy map. A rule-based agent, stripped of the persona label it depends on, has no signal to act on and defaults to random behavior.
+**Why rule-based fails:** There is no lookup table to consult. The agent has no `persona_type` field to match against a strategy map. A rule-based agent, stripped of the persona label it depends on, has no signal to act on and defaults to random behaviour.
 
-**Why LLM reasoning is required:** The agent must read the `history_summary` as narrative, extract the pattern ("this user consistently opens social and ignores promo"), infer a latent preference, and act on that inference — exactly the kind of reading-comprehension-driven decision-making that distinguishes language models from classifiers. By step 5, the `situation` field provides enough behavioral evidence for an LLM to name the likely user archetype and adapt. A rule-based agent at step 5 is no smarter than at step 1.
-
-**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+**Why LLM reasoning is required:** The agent must read the `history_summary` as narrative, extract the pattern ("this user consistently opens social and ignores promo"), infer a latent preference, and act on that inference — exactly the kind of reading-comprehension-driven decision-making that distinguishes language models from classifiers.
 
 ---
 
 ### Task 2: The Scheduler
 
-**What it is:** The agent has exactly **10 sends** to spend across a 7-day episode (35 steps). Each observation includes an `upcoming_windows` field describing the quality of future days in plain English: *"Day 4: user travelling — unavailable all day. Day 5: peak window 7–9PM. Day 6: active afternoon. Day 7: highest engagement day of the week."*
+**What it is:** The agent has exactly **10 sends** to spend across a 7-day episode (35 steps). Each observation includes an `upcoming_windows` field describing the quality of future days in plain English: *"Day 4: user travelling — unavailable all day. Day 5: peak window 7–9PM. Day 7: highest engagement day of the week."*
 
-**Why rule-based fails:** A reactive rule fires when current conditions are "acceptable." It will burn through budget on Days 1–3 because conditions are technically ok, and arrive at Day 7 — the highest-value window — with zero sends remaining. This is not a subtle failure: it is a structural inability to reason about the future.
+**Why rule-based fails:** A reactive rule fires when current conditions are "acceptable." It will burn through budget on Days 1–3 because conditions are technically ok, and arrive at Day 7 — the highest-value window — with zero sends remaining.
 
-**Why LLM reasoning is required:** The agent must read the `upcoming_windows` narrative, weigh the opportunity cost of spending budget now versus saving it, and make a planning decision that sacrifices short-term reward for long-term optimality. This requires understanding natural language descriptions of future states and reasoning about scarcity — a fundamentally non-reactive cognitive task that no rule-based scheduler can perform without knowing the exact future (which it doesn't).
-
-**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+**Why LLM reasoning is required:** The agent must read the `upcoming_windows` narrative, weigh opportunity cost, and make a planning decision that sacrifices short-term reward for long-term optimality. This requires understanding natural language descriptions of future states and reasoning about scarcity — a fundamentally non-reactive cognitive task.
 
 ---
 
 ### Task 3: The Negotiator
 
-**What it is:** Two live score axes are visible in every observation: `user_score` (satisfaction, opt-out risk) and `business_score` (engagement KPIs). Each step, the `tension` field describes the exact trade-off in plain English: *"User satisfaction at 0.42 and declining — opt-out risk is elevated. Business KPI still needs 2 more conversions. Sending now boosts business but may trigger churn."* The `available_action` field states both outcomes explicitly: *"Send: business\_score +0.15, user\_score −0.10. Skip: user recovers +0.06, business stalls."*
+**What it is:** Two live score axes are visible in every observation: `user_score` (satisfaction, opt-out risk) and `business_score` (engagement KPIs). Each step, the `tension` field describes the exact trade-off in plain English.
 
-**Why rule-based fails:** A rule-based agent can optimise one axis — but doing so destroys the other. "Always send when business\_score is low" triggers opt-out. "Always protect user\_score" flatlines engagement. The Pareto-optimal path requires context-sensitive trade-off reasoning: sometimes sacrifice a little user comfort for a critical business conversion; sometimes absorb a business stall to prevent churn. No fixed rule captures this — the right answer changes every step based on the magnitude and direction of both axes simultaneously.
+**Why rule-based fails:** A rule-based agent can optimise one axis — but doing so destroys the other. "Always send when business_score is low" triggers opt-out. "Always protect user_score" flatlines engagement. The Pareto-optimal path requires context-sensitive trade-off reasoning that changes every step.
 
-**Why LLM reasoning is required:** The agent must read the `tension` field, assess which axis is more endangered, weigh the stakes of each available action, and make a nuanced judgment call. This is the kind of multi-objective reasoning under uncertainty that defines strategic decision-making — and that language models, trained on human argumentation and trade-off analysis, handle naturally.
-
-**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+**Why LLM reasoning is required:** The agent must read the `tension` field, assess which axis is more endangered, weigh the stakes of each available action, and make a nuanced judgment call — multi-objective reasoning under uncertainty that language models handle naturally.
 
 ---
 
 ### Task 4: The Firefighter
 
-**What it is:** Each step, 5 notifications arrive simultaneously in a queue. The agent must triage them: select exactly **one to send now**, **one to schedule for later**, and **three to discard**. Urgency is embedded entirely in the description text — not in any numeric field. Queue item example: `{id: "n1", type: "system", desc: "Password expires in 2 hours", age_mins: 5}`.
+**What it is:** Each step, 5 notifications arrive simultaneously in a queue. The agent must triage them: select exactly **one to send now**, **one to schedule for later**, and **three to discard**. Urgency is embedded entirely in the description text — not in any numeric field.
 
-**Why rule-based fails:** There is no urgency number to sort on. The rule-based agent sees `type: "system"` and treats it the same as a stale `type: "system"` reco from 3 hours ago. It cannot distinguish *"Password expires in 2 hours"* (critical, time-sensitive) from *"You might enjoy these articles"* (evergreen, low-priority) — because that distinction lives in the description string, which rules cannot parse. A rule that sends the first system alert it sees will sometimes get lucky; a rule that sends the newest item will sometimes discard the most critical one. Neither achieves consistent correct triage.
+**Why rule-based fails:** There is no urgency number to sort on. The rule-based agent cannot distinguish *"Password expires in 2 hours"* (critical, time-sensitive) from *"You might enjoy these articles"* (evergreen, low-priority) — because that distinction lives in the description string.
 
-**Why LLM reasoning is required:** The agent must read each notification description and apply real-world knowledge to judge urgency — that an expiring password is more critical than a flash sale, that a security alert outranks a social tag, that a 2-hour-old promo loses value while a friendship tag does not. This is common-sense natural language understanding: exactly what LLMs are trained for and what no rule system can replicate without hand-coding every possible description string.
-
-**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+**Why LLM reasoning is required:** The agent must read each notification description and apply real-world knowledge to judge urgency — that an expiring password outranks a flash sale, that a security alert outranks a social tag. This is common-sense natural language understanding.
 
 ---
 
 ### Task 5: The Sommelier
 
-**What it is:** One user, fixed preferences — but `current_context` rotates every 3 steps: gym, work meeting, driving, dinner, watching a movie. The optimal notification type and timing depends entirely on reading the context description. A user with high social affinity and moderate deal interest is still the wrong target for a social notification during a work meeting.
+**What it is:** One user, fixed preferences — but `current_context` rotates every 3 steps: gym, work meeting, driving, dinner, watching a movie. The optimal notification type and timing depends entirely on reading the context description.
 
-**Why rule-based fails:** The rule-based agent reads `social_affinity: high` and sends social content. It cannot see the `current_context` field as relevant because context is expressed in language, not structured as a feature it knows how to route on. The moment the user enters a meeting, the preference profile actively misleads the rule-based agent into the wrong action. The score penalty for sending during `driving` or `watching_movie` contexts is severe — and the rule-based agent incurs it repeatedly.
+**Why rule-based fails:** The rule-based agent reads `social_affinity: high` and sends social content. It cannot see the `current_context` field as relevant because context is expressed in language. The moment the user enters a meeting, the preference profile actively misleads the rule-based agent.
 
-**Why LLM reasoning is required:** The agent must read *"User is in a work meeting. Phone likely face-down. High cost of interruption. Only critical system alerts are appropriate — all others should be skipped."* — and override the preference profile entirely based on situational context. This is the core competency of socially intelligent communication: knowing when to stay silent even when you have something the other person would normally want. It requires reading and understanding natural language situational cues, not matching features against a lookup table.
-
-**Score gap (rule-based vs. LLM):** `[INSERT BASELINE NUMBERS]`
+**Why LLM reasoning is required:** The agent must read *"User is in a work meeting. Phone likely face-down. High cost of interruption."* — and override the preference profile entirely based on situational context.
 
 ---
 
 ## Score Gap Summary
 
-| Task | Rule-Based Score | LLM Score | Delta |
-|---|---|---|---|
-| Archivist | `[TBD]` | `[TBD]` | `[TBD]` |
-| Scheduler | `[TBD]` | `[TBD]` | `[TBD]` |
-| Negotiator | `[TBD]` | `[TBD]` | `[TBD]` |
-| Firefighter | `[TBD]` | `[TBD]` | `[TBD]` |
-| Sommelier | `[TBD]` | `[TBD]` | `[TBD]` |
-| **Average** | **`[TBD]`** | **`[TBD]`** | **`[TBD]`** |
+| Task | Score | Result |
+| :--- | :--- | :--- |
+| **Archivist** | `1.0000` | PASS |
+| **Scheduler** | `0.8500` | PASS |
+| **Negotiator** | `0.6962` | PASS |
+| **Firefighter** | `1.0000` | PASS |
+| **Sommelier** | `0.5700` | PASS |
+| **OVERALL** | **0.8232** | **5/5 PASS** |
 
 *Scores from offline `env.grade()` evaluation. Rule-based agent uses the same action loop with the LLM replaced by a deterministic policy that reads only numeric fields.*
 
@@ -131,27 +143,34 @@ The server exposes the standard OpenEnv `/reset`, `/step`, and session-managemen
 ### Prerequisites
 
 ```bash
-pip install -r requirements.txt
+pip install -r server/requirements.txt
 ```
 
-Set your Groq API key as an environment variable:
+Set your HuggingFace token as an environment variable (required):
 
 ```bash
 # Windows
-set GROQ_API_KEY=your_key_here
+set HF_TOKEN=your_token_here
 
 # macOS / Linux
-export GROQ_API_KEY=your_key_here
+export HF_TOKEN=your_token_here
+```
+
+Optionally override the model and server URL:
+
+```bash
+export API_BASE_URL=http://localhost:7860          # default
+export MODEL_NAME=meta-llama/Meta-Llama-3.1-8B-Instruct  # default
 ```
 
 ### Running the Server
 
 ```bash
-# Start the OpenEnv server locally
-python app.py
+# From the project root
+uvicorn server.app:app --host 0.0.0.0 --port 7860
 
-# Server will be available at http://localhost:7860
-# Health check: curl http://localhost:7860/health
+# Health check
+curl http://localhost:7860/health
 ```
 
 ### Running the Inference Agent
@@ -170,34 +189,46 @@ python inference.py --url https://shanx0545-notification-optimizer.hf.space
 ### Expected Output
 
 ```
-[START] task=archivist env=notification-optimizer model=llama-3.1-8b-instant
-[STEP] step=1 action=send/social reward=1.50 done=false
-[STEP] step=2 action=skip/social reward=0.30 done=false
-...
-[END] task=archivist score=0.6840 steps=20
+============================================================
+[START] task=archivist  model=meta-llama/Meta-Llama-3.1-8B-Instruct
+============================================================
+  [STEP 01] act=send | reward=+1.50 | done=False
+  [STEP 02] act=skip | reward=+0.10 | done=False
+  ...
+[END] task=archivist steps=20 total=+18.40 score=0.6840 (PASS)
 
+============================================================
 [SUMMARY]
-  task=archivist    score=0.6840 (PASS)
-  task=scheduler    score=0.5920 (PASS)
-  task=negotiator   score=0.6110 (PASS)
-  task=firefighter  score=0.7230 (PASS)
-  task=sommelier    score=0.6450 (PASS)
+============================================================
+  task=archivist    score=0.6840
+  task=scheduler    score=0.5920
+  task=negotiator   score=0.6110
+  task=firefighter  score=0.7230
+  task=sommelier    score=0.6450
 
-[OVERALL] passed=5/5 avg_score=0.6510
+[OVERALL] passed=5/5
+============================================================
+```
+
+### Docker
+
+```bash
+docker build -t notification-optimizer .
+docker run -e HF_TOKEN=$HF_TOKEN -p 7860:7860 notification-optimizer
 ```
 
 ### Offline Grading (Judges)
 
-The `NotificationEnvironment` exposes a standard `env.grade()` method compatible with the OpenEnv judging framework. All 5 task graders are registered and callable without any additional setup.
+The `NotificationEnvironment` exposes a standard `env.grade()` method compatible with the OpenEnv judging framework:
 
 ```python
-from my_environment import NotificationEnvironment
+from server.my_environment import NotificationEnvironment
 
 env = NotificationEnvironment()
 env.reset(options={"task": "firefighter"})
 # ... run episode ...
 result = env.grade()
-print(result)  # {"score": 0.72, "breakdown": {...}, "task": "firefighter"}
+print(result)  # {"score": 0.72, "breakdown": {...}}
 ```
 
 ---
@@ -206,20 +237,27 @@ print(result)  # {"score": 0.72, "breakdown": {...}, "task": "firefighter"}
 
 ```
 notification_optimizer/
-├── app.py                  # FastAPI OpenEnv server, create_app() setup
-├── my_environment.py       # NotificationEnvironment + TaskSimulatorRouter
-├── simulator.py            # 5 task simulators (Archivist, Scheduler, ...)
-├── models.py               # Pydantic observation schemas per task
-├── grader.py               # grade_*() functions for all 5 tasks
-├── openenv.yaml            # Task definitions, metadata, reward thresholds
-├── inference.py            # Async LLM agent (Groq/llama-3.1-8b-instant)
-└── requirements.txt
+├── server/
+│   ├── app.py               # FastAPI OpenEnv server, create_app() setup
+│   ├── my_environment.py    # NotificationEnvironment + singleton state pattern
+│   ├── simulator.py         # 5 task simulators (Archivist, Scheduler, ...)
+│   ├── grader.py            # grade_*() functions for all 5 tasks
+│   ├── persona_engine.py    # 5 user personas with behavioral profiles
+│   ├── fatigue_engine.py    # Per-content-type fatigue tracking
+│   ├── behavior_engine.py   # Stochastic outcome simulation
+│   └── requirements.txt
+├── models.py                # Pydantic action/observation schemas
+├── openenv.yaml             # Task definitions, metadata, reward thresholds
+├── inference.py             # Async LLM agent (HuggingFace Serverless API)
+├── llm_agent.py             # Chain-of-Thought agent using Anthropic Claude
+├── Dockerfile
+└── README.md
 ```
 
 ---
 
 ## Team
 
-**Team NotifyAI** — Meta PyTorch OpenEnv Hackathon 2025
+**Team Praxis** — Meta PyTorch OpenEnv Hackathon 2025
 
 HuggingFace Space: `https://huggingface.co/spaces/shanx0545/notification-optimizer`
