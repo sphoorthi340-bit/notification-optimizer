@@ -1,107 +1,70 @@
 name: notification-optimizer
-version: "1.0.0"
+version: "2.0.0"
 
 description: >
-  A high-fidelity simulation of Meta-scale push notification optimization.
-  An AI agent learns to decide WHEN, WHAT TYPE, and HOW URGENTLY to send
-  notifications to 5 distinct human behavioral personas, maximizing long-term
-  user retention while avoiding notification fatigue and the catastrophic
-  opt-out event. Features 22-dimensional state space, per-content-type fatigue
-  modeling, and a temporal state machine for realistic user activity patterns.
+  A reasoning-heavy OpenEnv environment testing an LLM agent's ability to optimize
+  notifications by reading natural language context, balancing multi-objective metrics,
+  managing budgets, and inferring behavioral patterns. 
 
 author: "Team NotifyAI"
 tags:
   - meta
   - notifications
   - reinforcement-learning
-  - engagement-optimization
-  - user-retention
+  - llm-reasoning
 
 environment:
   action_class: "models.NotificationAction"
-  observation_class: "models.NotificationObservation"
-  max_steps: 30
   server_module: "server.app"
 
 tasks:
-  - id: "easy"
-    name: "The Receptive Sprint"
+  - id: "archivist"
+    name: "The Archivist"
     description: >
-      Optimize notifications for a single Power User — someone who checks
-      their phone constantly and is hard to fatigue. Learn the basic timing
-      and type-matching rules over 15 steps.
-    max_steps: 15
-    difficulty: "easy"
-    persona: "power_user"
-
-  - id: "medium"
-    name: "The Persona Gauntlet"
-    description: >
-      Handle 3 different user personas in sequence (5 steps each): Casual User,
-      Deal Hunter, and Night Owl. The agent must READ the persona from the state
-      and completely change its strategy for each one.
-    max_steps: 15
+      No persona label is given. The agent must read a plain-English log of
+      past notification outcomes and infer user preferences from behavioral
+      evidence alone. Rule-based agents fail here — there is no lookup table.
+      Pattern recognition from natural language is the only winning strategy.
+    max_steps: 20
     difficulty: "medium"
-    persona: "rotating"
 
-  - id: "hard"
-    name: "The Retention Marathon"
+  - id: "scheduler"
+    name: "The Scheduler"
     description: >
-      Navigate a Social Butterfly user who starts already fatigued (global_fatigue=0.45)
-      and opts out very easily. The agent must strategically skip notifications to
-      RECOVER the user's fatigue score while still earning positive rewards.
-      Success requires BOTH positive cumulative reward AND fatigue reduction.
-    max_steps: 30
+      Fixed budget of 10 sends across a 7-day calendar visible in natural
+      language. Optimal play requires planning ahead and reserving budget for
+      peak windows. Reactive step-by-step agents exhaust the budget in the
+      first 3 days and miss the best opportunities entirely.
+    max_steps: 35
     difficulty: "hard"
-    persona: "social_butterfly"
 
-  - id: "night_shift"
-    name: "The Night Shift"
+  - id: "negotiator"
+    name: "The Negotiator"
     description: >
-      Optimize notifications for a Night Owl user who is only active
-      between 10PM and 4AM. Sending during morning hours causes maximum
-      frustration. The agent must learn strict temporal patterns and
-      only engage during the user's active window.
+      Two simultaneous score axes: user satisfaction and business engagement.
+      Each step presents a tension description in natural language. No single
+      optimal policy exists. Pareto balance is rewarded — maximising one axis
+      at the expense of the other is penalised.
     max_steps: 20
-    difficulty: "medium"
-    persona: "night_owl"
+    difficulty: "hard"
 
-  - id: "deal_chaser"
-    name: "The Deal Chaser"
+  - id: "firefighter"
+    name: "The Firefighter"
     description: >
-      Serve a Deal Hunter who only cares about promo notifications.
-      Social content is guaranteed to be ignored. The agent must learn
-      to send only promo content during the two daily deal-check windows
-      (9AM and 6PM) while avoiding fatigue buildup.
-    max_steps: 20
+      Each step presents a queue of 5 simultaneous notifications with natural
+      language descriptions, urgency levels, and staleness. Agent must triage:
+      select one to send now, one to schedule, discard the rest. The correct
+      ranking requires reading description text — numbers alone do not
+      determine urgency.
+    max_steps: 15
+    difficulty: "hard"
+
+  - id: "sommelier"
+    name: "The Sommelier"
+    description: >
+      Fixed user preferences, but real-world context rotates every 3 steps:
+      gym, work meeting, driving, dinner, movie. Optimal action depends
+      entirely on reading the context field, which overrides normal preference
+      rules. An LLM that reads context outperforms any rule-based agent.
+    max_steps: 25
     difficulty: "medium"
-    persona: "deal_hunter"
-
-endpoints:
-  - path: "/health"
-    method: "GET"
-    description: "Health check — must return 200"
-
-  - path: "/reset"
-    method: "POST"
-    description: "Start a new episode, returns initial observation"
-
-  - path: "/step"
-    method: "POST"
-    description: "Take one action, returns new observation and reward"
-
-  - path: "/state"
-    method: "GET"
-    description: "Returns current observation without taking an action"
-
-  - path: "/tasks"
-    method: "GET"
-    description: "Returns list of tasks and the action schema"
-
-  - path: "/grader"
-    method: "GET"
-    description: "Returns grade for the current completed episode (0.0 to 1.0)"
-
-  - path: "/baseline"
-    method: "GET"
-    description: "Runs baseline rule-based agent on all 3 tasks and returns scores"

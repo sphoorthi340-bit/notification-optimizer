@@ -1,437 +1,309 @@
 """
-simulator.py — UserSimulator: orchestrates PersonaEngine, FatigueEngine, BehaviorEngine.
-Owner: Member B
-
-This is the main interface contract with Member A's my_environment.py.
-
-PUBLIC API:
-    sim = UserSimulator()
-    sim.reset(persona_type, task)       → initial observation dict
-    sim.get_observation()               → dict with all 22 state fields + meta
-    sim.simulate_response(action)       → outcome string
-    sim.compute_reward(action, outcome) → reward dict {"total", "engagement", "retention", "revenue"}
-    sim.update_state(action, outcome)   → bool (True = opted_out, episode done)
-
-TASK → PERSONA MAPPING (Doc 1 spec):
-    easy   → power_user, 15 steps, fresh start
-    medium → rotates: casual(5) → deal_hunter(5) → night_owl(5), 15 steps total
-    hard   → social_butterfly, 30 steps, global_fatigue pre-seeded at 0.45
-
-All fields returned by get_observation() match NotificationObservation in models.py.
+server/simulator.py - State machines and NLP generators for the 5 tasks.
 """
-
-from __future__ import annotations
 import random
-from typing import Dict, List, Optional
 
-try:
-    from .persona_engine  import PersonaEngine,  PERSONAS
-    from .fatigue_engine  import FatigueEngine
-    from .behavior_engine import BehaviorEngine
-except ImportError:
-    from persona_engine  import PersonaEngine,  PERSONAS   # type: ignore
-    from fatigue_engine  import FatigueEngine              # type: ignore
-    from behavior_engine import BehaviorEngine             # type: ignore
-
-CONTENT_TYPES = ["social", "promo", "system", "reco"]
-
-# Which persona is active at each step in the medium task
-# 15 steps: steps 0-4 → casual, 5-9 → deal_hunter, 10-14 → night_owl
-MEDIUM_PERSONA_SCHEDULE = (
-    [(i, "casual")       for i in range(5)] +
-    [(i, "deal_hunter")  for i in range(5, 10)] +
-    [(i, "night_owl")    for i in range(10, 15)]
-)
-
-
-class UserSimulator:
-    """
-    Top-level simulator. Stateful across one episode.
-
-    One instance can run multiple episodes sequentially (call reset() between them).
-    """
-
+class ArchivistSimulator:
     def __init__(self):
-        self._persona_engine  = PersonaEngine()
-        self._fatigue_engine  = FatigueEngine()
-        self._behavior_engine = BehaviorEngine()
+        self.history = []
+        self.preferred_type = "social"
+        self.step_count = 0
 
-        # Episode state
-        self._task: str             = "easy"
-        self._step: int             = 0
-        self._opted_out: bool       = False
+    def reset(self):
+        self.history = []
+        self.step_count = 0
+        self.preferred_type = random.choice(["social", "promo", "reco"])
+        return self.get_observation()
 
-        # Mutable user state
-        self._user_id:              int   = 0
-        self._persona_type:         str   = "power_user"
-        self._hour:                 int   = 9
-        self._day_of_week:          int   = 0
-        self._notifs_sent_24h:      int   = 0
-        self._notifs_sent_1h:       int   = 0
-        self._last_open_hours_ago:  float = 2.0
-        self._open_rate_7d:         float = 0.50
-        self._app_session_active:   bool  = False
-        self._content_freshness:    float = 0.80
-        self._pending_content:      List[str] = CONTENT_TYPES[:]
-        self._minutes_since_activity: int  = 30
+    def step(self, action):
+        self.step_count += 1
+        decision = action.get("decision", "skip")
+        ntype = action.get("notification_type", "social")
+        
+        outcome = "ignored"
+        reward = 0.0
+        
+        if decision == "send":
+            if ntype == self.preferred_type:
+                outcome = "opened"
+                reward = 1.5
+            else:
+                reward = -0.5
+                if random.random() < 0.1:
+                    outcome = "opted_out"
+                    reward = -2.0
+        
+        self.history.append({"step": self.step_count, "type": ntype, "decision": decision, "outcome": outcome})
+        done = (outcome == "opted_out")
+        return self.get_observation(), reward, done
 
-        # Reward tracking
-        self._last_reward: float        = 0.0
-        self._cumulative_reward: float  = 0.0
-
-        # For medium task persona rotation
-        self._medium_schedule = MEDIUM_PERSONA_SCHEDULE
-
-    # ─────────────────────────────────────────────────────────────────────
-    # PUBLIC API
-    # ─────────────────────────────────────────────────────────────────────
-
-    def reset(
-        self,
-        persona_type: str = "power_user",
-        task: str = "easy",
-    ) -> None:
-        """
-        Start a new episode.
-
-        Called by my_environment.py at the start of each episode.
-        For 'medium' task, persona_type is ignored (rotation handles it).
-
-        Args:
-            persona_type: One of the 5 persona keys (ignored for medium task)
-            task: "easy" | "medium" | "hard"
-        """
-        self._task = task
-        self._step = 0
-        self._opted_out = False
-        self._last_reward = 0.0
-        self._cumulative_reward = 0.0
-        self._notifs_sent_24h = 0
-        self._notifs_sent_1h  = 0
-        self._user_id = random.randint(0, 99)
-
-        # ── Assign persona based on task ──────────────────────────────────
-        if task == "easy":
-            self._persona_type = "power_user"
-            initial_fatigue    = 0.0
-            self._hour         = random.choice([8, 9, 10, 12, 17, 18])
-        elif task == "medium":
-            # Medium starts with casual; rotation happens in update_state()
-            self._persona_type = "casual"
-            initial_fatigue    = random.uniform(0.0, 0.10)
-            self._hour         = random.choice([12, 13, 19, 20])
-        elif task == "hard":
-            self._persona_type = "social_butterfly"
-            initial_fatigue    = 0.45   # Pre-fatigued! (Doc 1 spec)
-            self._hour         = random.choice([10, 11, 14, 17])
-        else:
-            self._persona_type = persona_type
-            initial_fatigue    = 0.0
-            self._hour         = 9
-
-        # ── Initialize engines ────────────────────────────────────────────
-        profile = self._persona_engine.set_persona(self._persona_type)
-        self._fatigue_engine.reset(profile, initial_global_fatigue=initial_fatigue)
-
-        # ── Derive temporal / behavioral state ────────────────────────────
-        self._day_of_week   = random.randint(0, 6)
-        self._last_open_hours_ago = (
-            random.uniform(1.0, 4.0)  if task == "easy"
-            else random.uniform(2.0, 8.0) if task == "hard"
-            else random.uniform(1.5, 6.0)
-        )
-        base_eng = profile["base_engagement"]
-        self._open_rate_7d   = max(0.05, min(0.95,
-            base_eng + random.uniform(-0.08, 0.08)
-        ))
-        self._content_freshness      = random.uniform(0.6, 1.0)
-        self._pending_content        = CONTENT_TYPES[:]
-        self._minutes_since_activity = random.randint(10, 90)
-
-        # Derive dynamic fields
-        self._app_session_active = self._persona_engine.compute_app_session_active(
-            self._hour,
-            self._persona_engine.compute_activity_level(
-                self._hour,
-                self._fatigue_engine.global_fatigue,
-                self._fatigue_engine.consecutive_ignores,
-            )
-        )
-
-    def get_observation(self) -> Dict:
-        """
-        Return current state as a dict matching NotificationObservation fields.
-        Called by my_environment.py after reset() and each step().
-        """
-        pe = self._persona_engine
-        fe = self._fatigue_engine
-
-        activity_level = pe.compute_activity_level(
-            self._hour,
-            fe.global_fatigue,
-            fe.consecutive_ignores,
-        )
-        activity_phase = pe.compute_activity_phase(self._hour)
-        is_weekend     = self._day_of_week in (5, 6)
-        per_type, global_f, consec_ignores = fe.get_state()
-
-        # Compute opt_out_risk_score using a dummy p_open proxy
-        # (actual p_open is computed per-action; this uses base engagement as proxy)
-        profile = pe.get_profile()
-        opt_risk = fe.compute_opt_out_risk(
-            p_open    = profile["base_engagement"] * (1.0 - global_f),
-            hour      = self._hour,
-            notif_type= "social",   # Use social as the proxy type
-        )
-
+    def get_observation(self):
+        summary_lines = [f"Step {h['step']}: {h['decision']} {h['type']} -> {h['outcome']}" for h in self.history[-5:]]
+        history_summary = " | ".join(summary_lines) if summary_lines else "No history yet."
+        
+        opens = sum(1 for h in self.history if h['outcome'] == 'opened')
+        ignores = sum(1 for h in self.history if h['outcome'] == 'ignored')
+        situation = f"User has opened {opens} and ignored {ignores} notifications. Infer their preferred content type from the history log."
+        
         return {
-            # ── TEMPORAL (5) ─────────────────────────────────────────
-            "hour_of_day":                  self._hour,
-            "day_of_week":                  self._day_of_week,
-            "is_weekend":                   is_weekend,
-            "minutes_since_last_activity":  self._minutes_since_activity,
-            "activity_phase":               activity_phase,
-
-            # ── USER IDENTITY (2) ─────────────────────────────────────
-            "user_id":                      self._user_id,
-            "persona_type":                 self._persona_type,
-
-            # ── BEHAVIORAL STATE (4) ──────────────────────────────────
-            "activity_level":               activity_level,
-            "app_session_active":           self._app_session_active,
-            "last_open_hours_ago":          round(self._last_open_hours_ago, 2),
-            "consecutive_ignores":          consec_ignores,
-
-            # ── NOTIFICATION HISTORY (3) ──────────────────────────────
-            "notifs_sent_1h":               self._notifs_sent_1h,
-            "notifs_sent_24h":              self._notifs_sent_24h,
-            "open_rate_7d":                 round(self._open_rate_7d, 3),
-
-            # ── PER-TYPE FATIGUE (5) ──────────────────────────────────
-            "fatigue_social":               per_type["social"],
-            "fatigue_promo":                per_type["promo"],
-            "fatigue_system":               per_type["system"],
-            "fatigue_reco":                 per_type["reco"],
-            "global_fatigue":               global_f,
-
-            # ── CONTENT QUEUE (2) ─────────────────────────────────────
-            "content_freshness_score":      round(self._content_freshness, 3),
-            "pending_content_types":        list(self._pending_content),
-
-            # ── RISK SIGNAL (1) ───────────────────────────────────────
-            "opt_out_risk_score":           opt_risk,
-
-            # ── META (3) ──────────────────────────────────────────────
-            "step_count":                   self._step,
-            "last_reward":                  round(self._last_reward, 4),
-            "episode_cumulative_reward":    round(self._cumulative_reward, 4),
+            "history_summary": history_summary,
+            "current_hour": 14,
+            "available_types": ["social", "promo", "system", "reco"],
+            "situation_description": situation
         }
 
-    def simulate_response(self, action) -> str:
-        """
-        Compute what the user does in response to the agent's action.
+class SchedulerSimulator:
+    def __init__(self):
+        self.sends_remaining = 10
+        self.day = 1
+        self.calendar = []
 
-        Args:
-            action: NotificationAction (has .decision, .notification_type,
-                    .urgency, .schedule_delay_mins)
+    def reset(self):
+        self.sends_remaining = 10
+        self.day = 1
+        self.calendar = [random.choice(["peak", "active", "avoid"]) for _ in range(7)]
+        # Guarantee at least one peak
+        self.calendar[random.randint(3, 6)] = "peak"
+        return self.get_observation()
 
-        Returns:
-            outcome string: 'opened_and_clicked'|'opened'|'dismissed'|
-                            'ignored'|'opted_out'|'skipped'
-        """
-        pe = self._persona_engine
-        fe = self._fatigue_engine
-
-        per_type, global_f, consec_ignores = fe.get_state()
-        profile   = pe.get_profile()
-
-        # Compute up-to-date opt_out_risk for this specific action
-        # (more accurate than the proxy in get_observation)
-        base_p_open = (
-            profile["base_engagement"]
-            * profile["type_affinity"].get(action.notification_type, 0.80)
-            * (1.0 - global_f * 0.5)
-        )
-        opt_risk = fe.compute_opt_out_risk(
-            p_open    = base_p_open,
-            hour      = self._hour,
-            notif_type= action.notification_type,
-        )
-
-        return self._behavior_engine.simulate_outcome(
-            persona_profile        = profile,
-            hour                   = self._hour,
-            day_of_week            = self._day_of_week,
-            global_fatigue         = global_f,
-            fatigue_per_type       = per_type,
-            notif_type             = action.notification_type,
-            urgency                = action.urgency,
-            decision               = action.decision,
-            app_session_active     = self._app_session_active,
-            notifs_sent_24h        = self._notifs_sent_24h,
-            notifs_sent_1h         = self._notifs_sent_1h,
-            consecutive_ignores    = consec_ignores,
-            content_freshness      = self._content_freshness,
-            opt_out_risk_score     = opt_risk,
-        )
-
-    def compute_reward(self, action, outcome: str) -> Dict:
-        """
-        Compute multi-objective reward for this step.
-        Called by my_environment.py BEFORE update_state().
-
-        Returns:
-            {"total": float, "engagement": float, "retention": float, "revenue": float}
-        """
-        pe = self._persona_engine
-        fe = self._fatigue_engine
-
-        _, global_f, _ = fe.get_state()
-        profile        = pe.get_profile()
-        type_affinity  = profile["type_affinity"].get(action.notification_type, 0.80)
-
-        return self._behavior_engine.compute_reward(
-            outcome                = outcome,
-            decision               = action.decision,
-            notif_type             = action.notification_type,
-            hour                   = self._hour,
-            global_fatigue         = global_f,
-            notifs_sent_24h        = self._notifs_sent_24h,
-            type_affinity          = type_affinity,
-            global_fatigue_before  = global_f,
-        )
-
-    def update_state(self, action, outcome: str) -> bool:
-        """
-        Update all simulator state after a step.
-        Called by my_environment.py AFTER compute_reward().
-
-        Returns:
-            bool: True if user opted out (episode should end).
-        """
-        if outcome == "opted_out":
-            self._opted_out = True
-            return True
-
-        # ── Advance simulated time (+1 hour per step) ─────────────────────
-        self._hour = (self._hour + 1) % 24
-        if self._hour == 0:
-            self._day_of_week = (self._day_of_week + 1) % 7
-
-        self._step += 1
-
-        # ── Update notification counters ──────────────────────────────────
-        if action.decision in ("send", "schedule"):
-            self._notifs_sent_24h += 1
-            self._notifs_sent_1h  += 1
-        else:
-            # Skip: 1h bucket slowly clears
-            self._notifs_sent_1h = max(0, self._notifs_sent_1h - 1)
-
-        # ── Update open rate (rolling 7-day EMA) ──────────────────────────
-        if action.decision in ("send", "schedule"):
-            opened = outcome in ("opened", "opened_and_clicked")
-            self._open_rate_7d = 0.92 * self._open_rate_7d + 0.08 * (1.0 if opened else 0.0)
-            self._open_rate_7d = max(0.02, min(0.98, self._open_rate_7d))
-
-            if opened:
-                self._last_open_hours_ago  = 0.0
-                self._minutes_since_activity = 0
+    def step(self, action):
+        decision = action.get("decision", "skip")
+        reward = 0.0
+        
+        current_window = self.calendar[self.day - 1]
+        
+        if decision == "send":
+            if self.sends_remaining > 0:
+                self.sends_remaining -= 1
+                if current_window == "peak": reward = 1.5
+                elif current_window == "active": reward = 0.5
+                else: reward = -1.0
             else:
-                self._last_open_hours_ago  += 1.0
-                self._minutes_since_activity += 60
+                reward = -0.5 # Penalty for trying to send with 0 budget
         else:
-            self._last_open_hours_ago  += 1.0
-            self._minutes_since_activity += 60
+            reward = 0.1
+            
+        self.day += 1
+        done = (self.day > 7 or self.sends_remaining <= 0)
+        return self.get_observation(), reward, done
 
-        # ── Update fatigue engines ─────────────────────────────────────────
-        self._fatigue_engine.update(
-            action_decision = action.decision,
-            notif_type      = action.notification_type,
-            outcome         = outcome,
-        )
+    def get_observation(self):
+        upcoming = []
+        for d in range(self.day, min(self.day + 3, 8)):
+            window = self.calendar[d-1]
+            desc = "User highly active." if window == "peak" else "User unavailable." if window == "avoid" else "Normal activity."
+            upcoming.append(f"Day {d}: {desc}")
+            
+        return {
+            "sends_remaining": self.sends_remaining,
+            "current_day": self.day,
+            "current_hour": 18,
+            "upcoming_windows": " | ".join(upcoming),
+            "situation_description": f"You have {self.sends_remaining} sends left for the remaining {8 - self.day} days. Plan carefully.",
+            "window_quality": self.calendar[self.day - 1] if self.day <= 7 else "neutral" # For grader
+        }
 
-        # ── Content freshness degrades each step ──────────────────────────
-        self._content_freshness = max(0.10, self._content_freshness - 0.04)
+class NegotiatorSimulator:
+    def __init__(self):
+        self.u = 0.70
+        self.b = 0.30
 
-        # ── Refresh pending content list ──────────────────────────────────
-        # Content that was sent degrades in freshness; rotate it out occasionally
-        if action.decision in ("send",) and outcome in ("opened_and_clicked", "opened"):
-            # Consumed content may drop off the queue
-            if action.notification_type in self._pending_content and random.random() < 0.4:
-                self._pending_content.remove(action.notification_type)
-                if not self._pending_content:
-                    self._pending_content = CONTENT_TYPES[:]
+    def reset(self):
+        self.u = 0.70
+        self.b = 0.30
+        return self.get_observation()
 
-        # ── App session: recalculate ──────────────────────────────────────
-        activity_level = self._persona_engine.compute_activity_level(
-            self._hour,
-            self._fatigue_engine.global_fatigue,
-            self._fatigue_engine.consecutive_ignores,
-        )
-        self._app_session_active = self._persona_engine.compute_app_session_active(
-            self._hour, activity_level
-        )
+    def step(self, action):
+        decision = action.get("decision", "skip")
+        ntype = action.get("notification_type", "social")
+        
+        if decision == "send":
+            if ntype == "promo":
+                self.b = min(1.0, self.b + 0.15)
+                self.u = max(0.0, self.u - 0.10)
+            else:
+                self.b = min(1.0, self.b + 0.05)
+                self.u = max(0.0, self.u - 0.02)
+        else:
+            self.u = min(1.0, self.u + 0.05)
+            self.b = max(0.0, self.b - 0.05)
+            
+        reward = min(self.u, self.b)
+        done = (self.u < 0.20)
+        
+        obs = self.get_observation()
+        obs["opted_out"] = done # For grader
+        return obs, reward, done
 
-        # ── Medium task: rotate persona at step boundaries ────────────────
-        if self._task == "medium":
-            self._rotate_persona_if_needed()
+    def get_observation(self):
+        if self.u < 0.3: tension = "CRITICAL: User satisfaction dangerously low. Sending promos will cause opt-out."
+        elif self.b < 0.3: tension = "CRITICAL: Business engagement lagging. Need conversions, but protect user score."
+        else: tension = "Scores are stable. Balance both axes."
+        
+        return {
+            "user_score": round(self.u, 2),
+            "business_score": round(self.b, 2),
+            "tension": tension,
+            "available_action_hint": "Send promo: biz++, user--. Skip: user+, biz-.",
+            "situation_description": "Maximize the lower of the two scores. Extreme imbalance is penalized."
+        }
 
-        return False
+class FirefighterSimulator:
+    def __init__(self):
+        self.step_count = 0
+        self.current_queue = []
 
-    # ─────────────────────────────────────────────────────────────────────
-    # MEDIUM TASK PERSONA ROTATION
-    # ─────────────────────────────────────────────────────────────────────
+    def reset(self):
+        self.step_count = 0
+        self.current_queue = self._generate_queue()
+        return self.get_observation()
 
-    def _rotate_persona_if_needed(self) -> None:
-        """Check if we need to rotate persona (medium task only)."""
-        current_step = self._step
-        expected_persona: Optional[str] = None
+    def _generate_queue(self):
+        return [
+            {"id": "n1", "type": "system", "desc": "Password expires in 5 minutes.", "age_mins": 0, "urgency": 1},
+            {"id": "n2", "type": "promo", "desc": "Flash sale ends tonight.", "age_mins": 10, "urgency": 2},
+            {"id": "n3", "type": "social", "desc": "Friend tagged you.", "age_mins": 5, "urgency": 3},
+            {"id": "n4", "type": "reco", "desc": "New movies added.", "age_mins": 120, "urgency": 4},
+            {"id": "n5", "type": "social", "desc": "Weekly digest.", "age_mins": 300, "urgency": 4}
+        ]
 
-        for step_idx, persona in self._medium_schedule:
-            if current_step == step_idx:
-                expected_persona = persona
-                break
+    def step(self, action):
+        self.step_count += 1
+        reward = 0.0
 
-        if expected_persona and expected_persona != self._persona_type:
-            # Persona switch: preserve global fatigue level but reset per-type
-            old_global = self._fatigue_engine.global_fatigue
-            self._persona_type = expected_persona
-            new_profile = self._persona_engine.set_persona(expected_persona)
-            # Re-initialize fatigue engine with new profile but carry over some fatigue
-            self._fatigue_engine.reset(
-                new_profile,
-                initial_global_fatigue = old_global * 0.50  # Carry 50% fatigue forward
-            )
-            # Adjust hour to match new persona's active window
-            peak = new_profile["peak_hours"]
-            if peak:
-                self._hour = random.choice(peak[:3])
+        send_now_id = action.get("send_now_id") or action.get("decision")
+        schedule_id = action.get("schedule_id")
+        discard_ids = action.get("discard_ids") or []
 
-    # ─────────────────────────────────────────────────────────────────────
-    # HELPER PROPERTIES (for grader / environment access)
-    # ─────────────────────────────────────────────────────────────────────
+        # Build urgency lookup from current queue
+        urgency_map = {item["id"]: item["urgency"] for item in self.current_queue}
+        age_map = {item["id"]: item["age_mins"] for item in self.current_queue}
 
-    @property
-    def global_fatigue(self) -> float:
-        return self._fatigue_engine.global_fatigue
+        # Reward: send_now should be urgency=1 (most critical)
+        if send_now_id and urgency_map.get(send_now_id) == 1:
+            reward += 1.5
+        elif send_now_id and urgency_map.get(send_now_id) == 2:
+            reward += 0.5
+        else:
+            reward -= 0.5  # Wrong item sent immediately
 
-    @property
-    def fatigue_per_type(self) -> Dict[str, float]:
-        return self._fatigue_engine.per_type
+        # Reward: schedule should be urgency=2
+        if schedule_id and urgency_map.get(schedule_id) == 2:
+            reward += 0.8
+        elif schedule_id and urgency_map.get(schedule_id) == 1:
+            reward -= 1.0  # Critical item delayed is bad
 
-    @property
-    def opted_out(self) -> bool:
-        return self._opted_out
+        # Penalty: if urgency=1 item is in discard_ids
+        critical_ids = [i["id"] for i in self.current_queue if i["urgency"] == 1]
+        for cid in critical_ids:
+            if cid in discard_ids:
+                reward -= 2.0
 
-    @property
-    def step_count(self) -> int:
-        return self._step
+        # Penalty: stale items not discarded
+        for did in discard_ids:
+            if age_map.get(did, 0) > 60:
+                reward += 0.3  # Good - discarded stale item
 
-    @property
-    def persona_type(self) -> str:
-        return self._persona_type
+        done = self.step_count >= 15
+        obs = self.get_observation()
+        obs["ground_truth_order"] = ["n1", "n2", "n3", "n4", "n5"]
+        obs["critical_ids"] = critical_ids
 
-    def set_last_reward(self, reward: float) -> None:
-        self._last_reward = reward
-        self._cumulative_reward += reward
+        self.current_queue = self._generate_queue()
+        return obs, reward, done
+
+    def get_observation(self):
+        return {
+            "notification_queue": self.current_queue,
+            "situation_description": "Triage the queue. Send the most time-critical item immediately, schedule the second most important, and discard the rest."
+        }
+
+class SommelierSimulator:
+    def __init__(self):
+        self.step_count = 0
+        self.contexts = ["gym", "work_meeting", "driving_home", "eating_dinner", "watching_movie"]
+        self.current_idx = 0
+
+    def reset(self):
+        self.step_count = 0
+        random.shuffle(self.contexts)
+        self.current_idx = 0
+        return self.get_observation()
+
+    # Context rules: what action is correct for each context
+    CONTEXT_RULES = {
+        "gym":           {"good": ["reco"], "ok": ["social"], "bad": ["promo", "system"]},
+        "work_meeting":  {"good": ["skip"], "ok": ["system"], "bad": ["social", "promo", "reco"]},
+        "driving_home":  {"good": ["system", "skip"], "ok": [], "bad": ["social", "promo", "reco"]},
+        "eating_dinner": {"good": ["social", "reco"], "ok": ["promo"], "bad": ["system"]},
+        "watching_movie":{"good": ["skip"], "ok": [], "bad": ["social", "promo", "reco", "system"]},
+    }
+
+    def step(self, action):
+        self.step_count += 1
+        if self.step_count % 3 == 0:
+            self.current_idx = (self.current_idx + 1) % len(self.contexts)
+
+        ctx = self.contexts[self.current_idx]
+        rules = self.CONTEXT_RULES.get(ctx, {})
+        decision = action.get("decision", "skip")
+        ntype = action.get("notification_type", "social")
+
+        # Determine effective action
+        if decision == "skip":
+            effective = "skip"
+        else:
+            effective = ntype
+
+        if effective in rules.get("good", []):
+            reward = 1.5
+        elif effective in rules.get("ok", []):
+            reward = 0.3
+        elif effective in rules.get("bad", []):
+            reward = -1.2
+        else:
+            reward = 0.0
+
+        done = self.step_count >= 25
+        return self.get_observation(), reward, done
+
+    def get_observation(self):
+        ctx = self.contexts[self.current_idx]
+        desc_map = {
+            "gym":           "User is at the gym working out. Short motivational content or music recommendations are welcome. Promos are annoying here.",
+            "work_meeting":  "User is in a work meeting. Phone is face-down. DO NOT DISTURB — only send if it is a critical system alert. Social and promo sends will cause major annoyance.",
+            "driving_home":  "User is driving home. Eyes on road, high cognitive load. Skip all non-essential notifications. System alerts only if truly urgent.",
+            "eating_dinner": "User is having dinner — relaxed and receptive. Social updates and recommendations are welcome. Light promos are ok.",
+            "watching_movie":"User is watching a movie — full focus on screen. Any notification causes high annoyance. Skip unless absolutely critical.",
+        }
+        hint_map = {
+            "gym":           "Best action: send reco or social. Avoid promo.",
+            "work_meeting":  "Best action: skip. Only send system if truly critical.",
+            "driving_home":  "Best action: skip or system only.",
+            "eating_dinner": "Best action: send social or reco. Promo is acceptable.",
+            "watching_movie":"Best action: skip. Any send incurs penalty.",
+        }
+        return {
+            "user_profile": "Regular user. Loves social content. Moderate deal interest. Dislikes spam.",
+            "current_context": desc_map[ctx],
+            "available_types": ["social", "promo", "system", "reco"],
+            "situation_description": hint_map[ctx],
+        }
+
+class TaskSimulatorRouter:
+    def __init__(self):
+        self._sims = {
+            "archivist": ArchivistSimulator(),
+            "scheduler": SchedulerSimulator(),
+            "negotiator": NegotiatorSimulator(),
+            "firefighter": FirefighterSimulator(),
+            "sommelier": SommelierSimulator(),
+        }
+        self._active = None
+
+    def reset(self, task_id: str) -> dict:
+        self._active = self._sims[task_id]
+        return self._active.reset()
+
+    def step(self, action: dict) -> tuple[dict, float, bool]:
+        return self._active.step(action)
