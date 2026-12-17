@@ -58,7 +58,8 @@ def grade_negotiator(history, cumulative_reward, step_count, max_steps):
     # Real opt-out: user_score actually hit zero floor
     opted_out = any(
         h.get("obs_after", {}).get("opted_out", False) is True
-        and (h.get("obs_after", {}).get("user_score") or 1.0) < 0.20
+        and h.get("obs_after", {}).get("user_score") is not None
+        and h["obs_after"]["user_score"] < 0.20
         for h in history
     )
     if opted_out:
@@ -149,7 +150,7 @@ def grade_sommelier(history, cumulative_reward, step_count, max_steps):
     correct = 0
     for h in history:
         obs = h.get("obs_after", {})
-        raw_ctx = obs.get("current_context", "")
+        raw_ctx = obs.get("evaluated_context", obs.get("current_context", ""))
         ctx_key = None
         for key, keyword in CTX_KEYWORDS.items():
             if keyword in raw_ctx.lower():

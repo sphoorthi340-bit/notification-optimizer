@@ -261,3 +261,14 @@ notification_optimizer/
 **Team Praxis** — Meta PyTorch OpenEnv Hackathon 2025
 
 HuggingFace Space: `https://huggingface.co/spaces/shanx0545/notification-optimizer`
+## Simulator regression checks
+
+Run without an LLM, account, OpenEnv installation or network service:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+These tests cover terminal opt-out at zero user score, context-transition grading, unique queue IDs and repeated discard IDs. Sommelier step observations now include `evaluated_context`, identifying the context the action was evaluated against; `current_context` still describes the next action's state. Historical observations without the new field retain the grader's earlier fallback.
+
+This checkpoint does not validate the OpenEnv HTTP server, paid inference providers, trained-policy quality or concurrent sessions. The global episode state and SDK compatibility need separate integration review before concurrent use. The root package still contains template client exports referring to an absent `client.py`; source-tree server commands above are the current supported entry point until package integration is repaired and tested.
