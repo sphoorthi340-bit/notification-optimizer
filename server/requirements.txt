@@ -5,6 +5,6 @@ numpy>=1.24.0
 openai>=1.0.0
 python-dotenv>=1.0.0
 httpx>=0.24.0
-openenv-core>=0.2.2
+openenv-core>=0.3,<0.4
 tenacity>=8.0.0
 groq>=0.4.0

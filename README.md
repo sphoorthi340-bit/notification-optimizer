@@ -261,3 +261,18 @@ notification_optimizer/
 **Team Praxis** — Meta PyTorch OpenEnv Hackathon 2025
 
 HuggingFace Space: `https://huggingface.co/spaces/shanx0545/notification-optimizer`
+## Simulator regression checks
+
+Run without an LLM, account, OpenEnv installation or network service:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+These tests cover terminal opt-out at zero user score, context-transition grading, unique queue IDs and repeated discard IDs. Sommelier step observations now include `evaluated_context`, identifying the context the action was evaluated against; `current_context` still describes the next action's state. Historical observations without the new field retain the grader's earlier fallback.
+
+This checkpoint does not validate the OpenEnv HTTP server, paid inference providers, trained-policy quality or concurrent sessions. The global episode state and SDK compatibility need separate integration review before concurrent use. Package imports now expose the implemented NotificationAction/NotificationObservation schemas rather than an absent template client. Installed `server` entry points and source-tree imports both work with OpenEnv 0.3.
+
+### OpenEnv 0.3 contract checkpoint
+
+After `pip install -e .`, run the same unittest command to include SDK and HTTP tests. The wrapper now sets the SDK’s `reward` as well as the compatibility `last_reward` field; previously real simulation rewards were omitted from the SDK response. Reset/state and repeated terminal steps return zero immediate reward without losing cumulative reward. Local FastAPI TestClient verifies the serialized nonzero reward, and package imports use valid relative paths. OpenEnv is bounded to the verified 0.3 API series. No LLM, paid API or external account was used. The legacy REST wrapper deliberately retains one process-global episode because the verified SDK constructs a fresh wrapper per REST request; concurrent independent episodes remain unsupported.

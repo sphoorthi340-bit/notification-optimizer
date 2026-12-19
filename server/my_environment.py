@@ -21,8 +21,8 @@ RULE 2 — STEP() RETURN SIGNATURE (The source of the 500 errors)
   step() returns. It expects a single NotificationObservation object.
   A tuple has no .model_dump() → AttributeError → 500.
   FIX: step() returns ONLY the NotificationObservation. Reward and
-  done are packed into the observation's `last_reward` and `done`
-  fields, which the framework reads from the serialised dict.
+  OpenEnv 0.3 consumes `reward` and `done`; `last_reward` is retained
+  as an application compatibility field. Both reward fields must match.
 
 RULE 3 — REWARD PROPAGATION (Zero is not Falsy)
   Always use `if reward is None:` — never `if not reward:`.
@@ -44,7 +44,10 @@ RULE 6 — NO get_observation() ON ROUTER (The source of the done-state 500)
 """
 
 from openenv.core.env_server.interfaces import Environment
-from models import NotificationAction, NotificationObservation
+if __package__ == "server":
+    from models import NotificationAction, NotificationObservation
+else:
+    from ..models import NotificationAction, NotificationObservation
 from .simulator import TaskSimulatorRouter
 from .grader import (
     grade_archivist,
@@ -110,6 +113,7 @@ class NotificationEnvironment(Environment):
         obs_dict = _ROUTER.reset(_CURRENT_TASK)
         obs_dict.setdefault("step_count",               0)
         obs_dict.setdefault("last_reward",              0.0)
+        obs_dict["reward"] = 0.0
         obs_dict.setdefault("episode_cumulative_reward", 0.0)
         obs_dict.setdefault("done",                     False)
 
@@ -142,6 +146,7 @@ class NotificationEnvironment(Environment):
             terminal.update({
                 "step_count":               _STEP_COUNT,
                 "last_reward":              0.0,
+                "reward":                   0.0,
                 "episode_cumulative_reward": _CUMULATIVE_REWARD,
                 "done":                     True,
             })
@@ -171,6 +176,7 @@ class NotificationEnvironment(Environment):
         # Pack reward and done INTO the observation (framework reads from here)
         obs_dict["step_count"]               = _STEP_COUNT
         obs_dict["last_reward"]              = reward
+        obs_dict["reward"]                   = reward
         obs_dict["episode_cumulative_reward"] = _CUMULATIVE_REWARD
         obs_dict["done"]                     = done
 
@@ -195,6 +201,7 @@ class NotificationEnvironment(Environment):
         obs_dict.update({
             "step_count":               _STEP_COUNT,
             "last_reward":              0.0,
+            "reward":                   0.0,
             "episode_cumulative_reward": _CUMULATIVE_REWARD,
             "done":                     _IS_DONE,
         })

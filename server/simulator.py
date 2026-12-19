@@ -163,12 +163,13 @@ class FirefighterSimulator:
         return self.get_observation()
 
     def _generate_queue(self):
+        ids = iter(random.sample(range(100, 1000), 5))
         items = [
-            {"id": f"queue_{random.randint(100, 999)}", "type": "system", "desc": "Password expires in 5 minutes.", "age_mins": 0, "urgency": 1},
-            {"id": f"queue_{random.randint(100, 999)}", "type": "promo", "desc": "Flash sale ends tonight.", "age_mins": 10, "urgency": 2},
-            {"id": f"queue_{random.randint(100, 999)}", "type": "social", "desc": "Friend tagged you.", "age_mins": 5, "urgency": 3},
-            {"id": f"queue_{random.randint(100, 999)}", "type": "reco", "desc": "New movies added.", "age_mins": 120, "urgency": 4},
-            {"id": f"queue_{random.randint(100, 999)}", "type": "social", "desc": "Weekly digest.", "age_mins": 300, "urgency": 4}
+            {"id": f"queue_{next(ids)}", "type": "system", "desc": "Password expires in 5 minutes.", "age_mins": 0, "urgency": 1},
+            {"id": f"queue_{next(ids)}", "type": "promo", "desc": "Flash sale ends tonight.", "age_mins": 10, "urgency": 2},
+            {"id": f"queue_{next(ids)}", "type": "social", "desc": "Friend tagged you.", "age_mins": 5, "urgency": 3},
+            {"id": f"queue_{next(ids)}", "type": "reco", "desc": "New movies added.", "age_mins": 120, "urgency": 4},
+            {"id": f"queue_{next(ids)}", "type": "social", "desc": "Weekly digest.", "age_mins": 300, "urgency": 4}
         ]
         random.shuffle(items)
         return items
@@ -179,7 +180,7 @@ class FirefighterSimulator:
 
         send_now_id = action.get("send_now_id") or action.get("decision")
         schedule_id = action.get("schedule_id")
-        discard_ids = action.get("discard_ids") or []
+        discard_ids = set(action.get("discard_ids") or [])
 
         # 1. EVALUATE AGAINST CURRENT QUEUE
         urgency_map = {item["id"]: item["urgency"] for item in self.current_queue}
@@ -268,7 +269,9 @@ class SommelierSimulator:
             self.current_idx = (self.current_idx + 1) % len(self.contexts)
 
         done = self.step_count >= 25
-        return self.get_observation(), reward, done
+        observation = self.get_observation()
+        observation["evaluated_context"] = ctx
+        return observation, reward, done
 
     def get_observation(self):
         ctx = self.contexts[self.current_idx]
