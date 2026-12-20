@@ -84,7 +84,6 @@ Rather than a single global fatigue score, we track 4 independent per-type fatig
 
 **What it is:** The user's persona type is hidden. The agent receives no preference scores, no affinity labels — only a growing plain-English log of past sends and their outcomes: *"Step 1: sent promo at 9AM — ignored. Step 2: sent social at 10AM — opened. Step 3: sent promo again — ignored."*
 
-**Why rule-based fails:** There is no lookup table to consult. The agent has no `persona_type` field to match against a strategy map. A rule-based agent, stripped of the persona label it depends on, has no signal to act on and defaults to random behaviour.
 
 **Why LLM reasoning is required:** The agent must read the `history_summary` as narrative, extract the pattern ("this user consistently opens social and ignores promo"), infer a latent preference, and act on that inference — exactly the kind of reading-comprehension-driven decision-making that distinguishes language models from classifiers.
 
@@ -94,7 +93,6 @@ Rather than a single global fatigue score, we track 4 independent per-type fatig
 
 **What it is:** The agent has exactly **10 sends** to spend across a 7-day episode (35 steps). Each observation includes an `upcoming_windows` field describing the quality of future days in plain English: *"Day 4: user travelling — unavailable all day. Day 5: peak window 7–9PM. Day 7: highest engagement day of the week."*
 
-**Why rule-based fails:** A reactive rule fires when current conditions are "acceptable." It will burn through budget on Days 1–3 because conditions are technically ok, and arrive at Day 7 — the highest-value window — with zero sends remaining.
 
 **Why LLM reasoning is required:** The agent must read the `upcoming_windows` narrative, weigh opportunity cost, and make a planning decision that sacrifices short-term reward for long-term optimality. This requires understanding natural language descriptions of future states and reasoning about scarcity — a fundamentally non-reactive cognitive task.
 
@@ -104,7 +102,6 @@ Rather than a single global fatigue score, we track 4 independent per-type fatig
 
 **What it is:** Two live score axes are visible in every observation: `user_score` (satisfaction, opt-out risk) and `business_score` (engagement KPIs). Each step, the `tension` field describes the exact trade-off in plain English.
 
-**Why rule-based fails:** A rule-based agent can optimise one axis — but doing so destroys the other. "Always send when business_score is low" triggers opt-out. "Always protect user_score" flatlines engagement. The Pareto-optimal path requires context-sensitive trade-off reasoning that changes every step.
 
 **Why LLM reasoning is required:** The agent must read the `tension` field, assess which axis is more endangered, weigh the stakes of each available action, and make a nuanced judgment call — multi-objective reasoning under uncertainty that language models handle naturally.
 
@@ -114,7 +111,6 @@ Rather than a single global fatigue score, we track 4 independent per-type fatig
 
 **What it is:** Each step, 5 notifications arrive simultaneously in a queue. The agent must triage them: select exactly **one to send now**, **one to schedule for later**, and **three to discard**. Urgency is embedded entirely in the description text — not in any numeric field.
 
-**Why rule-based fails:** There is no urgency number to sort on. The rule-based agent cannot distinguish *"Password expires in 2 hours"* (critical, time-sensitive) from *"You might enjoy these articles"* (evergreen, low-priority) — because that distinction lives in the description string.
 
 **Why LLM reasoning is required:** The agent must read each notification description and apply real-world knowledge to judge urgency — that an expiring password outranks a flash sale, that a security alert outranks a social tag. This is common-sense natural language understanding.
 
@@ -124,7 +120,6 @@ Rather than a single global fatigue score, we track 4 independent per-type fatig
 
 **What it is:** One user, fixed preferences — but `current_context` rotates every 3 steps: gym, work meeting, driving, dinner, watching a movie. The optimal notification type and timing depends entirely on reading the context description.
 
-**Why rule-based fails:** The rule-based agent reads `social_affinity: high` and sends social content. It cannot see the `current_context` field as relevant because context is expressed in language. The moment the user enters a meeting, the preference profile actively misleads the rule-based agent.
 
 **Why LLM reasoning is required:** The agent must read *"User is in a work meeting. Phone likely face-down. High cost of interruption."* — and override the preference profile entirely based on situational context.
 
