@@ -1,24 +1,31 @@
-# Notification Optimizer — OpenEnv Hackathon Submission
-
-> **An intelligent notification agent that reads human context, infers user psychology from behavioral history, and makes nuanced delivery decisions that no rule-based system can replicate.**
+# Notification Optimizer — decision environments
 
 **Team Praxis** · Meta PyTorch OpenEnv Hackathon 2025
 
----
+Five implemented Python tasks explore notification timing, content, tradeoffs and queue triage. The public lab is a bounded replay with manual decisions; no trained inference or superiority over a rule-based baseline is established.
 
-## The Problem with Rule-Based Notifications
+![Working decision environment](docs/lab/preview-1440.png)
 
-Every major notification system today runs on rules: *if the user is active, send; if it's after 10PM, don't; if they've ignored 3 in a row, pause for an hour.* These rules feel logical, but they collapse the moment real human complexity enters the picture.
+Try Scheduler: spend a send or hold it and inspect the reward. Switch to Negotiator and send repeated promos to see the implemented opt-out condition. Reset restores seed 42. Each browser owns its replay position.
 
-Consider what rules cannot do:
+```mermaid
+flowchart LR
+  Sim[Actual Python task simulator] --> Export[Seeded copied-state branches]
+  Export --> Fixture[Versioned bounded replay]
+  Fixture --> Browser[Independent browser decisions]
+  SDK[OpenEnv SDK / HTTP] -. separate unresolved multi-user isolation .-> Server[Process-global episode]
+```
 
-- A user who ignores every promo but opens every social notification — a rule sees "3 consecutive ignores" and goes silent. An intelligent agent reads the pattern and infers: *send social, never promo.*
-- A user with 7 sends left across 5 days, with a peak engagement window on Day 7 — a rule fires whenever conditions are "ok." An intelligent agent reads the upcoming calendar and **holds budget** for the moment that matters.
-- A user who loves social content — but is currently in a work meeting. A rule checks the preference profile and sends. An intelligent agent reads the situational context and stays silent.
+| Component | Technology / purpose | Boundary |
+|---|---|---|
+| Task state and rewards | Python `server/simulator.py` | Current implementation, no external models |
+| Export | `server/export_replay.py` | Scheduler full seven days, other tasks limited depth |
+| Public UI | Static browser replay | Manual decisions, no shared server state |
+| SDK | OpenEnv 0.3 wrapper | Process-global state is unsuitable for concurrent public users |
 
-These are not edge cases. They are the default human experience. **Notification Optimizer is built around the premise that solving them requires language understanding, not lookup tables.**
+Six Python tests pass locally; four optional SDK tests were skipped because OpenEnv was not installed in the local test interpreter. The new fixture check independently verifies Scheduler rewards, Negotiator first reward and opt-out, all transition totals and exact exported states. SDK/HTTP parity and server isolation remain separate open checks. Fatigue helper code is not part of these five task simulators and is not represented as an effect in the lab.
 
----
+Run `python -m server.export_replay`, `python -m unittest discover -s tests -v` and `python -m http.server 3000 --directory docs/lab`. The existing portfolio Pages catalogue will distribute the static lab. Rollback restores the prior portfolio artifact. No API keys, external model calls, keepalive traffic or paid host are needed.
 
 ## Architecture
 
