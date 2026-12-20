@@ -1,5 +1,7 @@
 # Notification Optimizer — decision environments
 
+[Play the bounded decision replay](https://sphoorthi340-bit.github.io/Tech-Portfolio-Website/demos/decision/) · [How it works](https://sphoorthi340-bit.github.io/Tech-Portfolio-Website/projects/decision/)
+
 **Team Praxis** · Meta PyTorch OpenEnv Hackathon 2025
 
 Five implemented Python tasks explore notification timing, content, tradeoffs and queue triage. The public lab is a bounded replay with manual decisions; no trained inference or superiority over a rule-based baseline is established.
